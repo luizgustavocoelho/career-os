@@ -23,6 +23,11 @@ def main():
     reset.add_argument("email")
     backup = sub.add_parser("backup-sqlite")
     backup.add_argument("destination")
+    backup.add_argument(
+        "--if-exists",
+        action="store_true",
+        help="Cria backup somente se o banco SQLite existir.",
+    )
     sub.add_parser("ai-smoke")
     sub.add_parser("check-migrations")
     migrate = sub.add_parser("migrate-sqlite-to-postgres")
@@ -122,12 +127,18 @@ def main():
 
         url = make_url(settings().database_url)
         if url.get_backend_name() != "sqlite":
+            if args.if_exists:
+                print("Backup ignorado: banco configurado não é SQLite.")
+                return
             raise SystemExit("Para PostgreSQL use pg_dump conforme docs/DEPLOYMENT.md.")
         destination = Path(args.destination).resolve()
         if destination.exists():
             raise SystemExit("O destino já existe. Escolha um novo nome para preservar backups.")
         destination.parent.mkdir(parents=True, exist_ok=True)
         if not url.database or not Path(url.database).is_file():
+            if args.if_exists:
+                print("Backup ignorado: banco SQLite ainda não existe.")
+                return
             raise SystemExit("Banco SQLite não encontrado. Nenhum arquivo vazio será criado.")
         with destination.open("xb"):
             pass

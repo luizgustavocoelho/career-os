@@ -1,4 +1,4 @@
-param([switch]$Install, [switch]$Share)
+﻿param([switch]$Install, [switch]$Share)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $previousLocation = Get-Location
@@ -23,8 +23,12 @@ try {
     }
     & python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)'
     if ($LASTEXITCODE) { throw 'É necessário Python 3.14 ou superior.' }
-    & node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)'
-    if ($LASTEXITCODE) { throw 'É necessário Node.js 24 ou superior.' }
+    $nodeVersion = (& node --version).Trim()
+$nodeMajor = [int](($nodeVersion.TrimStart('v') -split '\.')[0])
+
+if ($nodeMajor -lt 24) {
+    throw "É necessário Node.js 24 ou superior. Detectado: $nodeVersion"
+}
     if (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 3000,8000 }) { throw 'Porta 3000 ou 8000 ocupada. Encerre a instância anterior; nenhum processo existente será encerrado por este script.' }
     if ($Share -and -not (Get-Command cloudflared -ErrorAction SilentlyContinue)) { throw 'Instale cloudflared: winget install --id Cloudflare.cloudflared ; reabra o terminal. Consulte docs/SETUP.md.' }
     $pythonExe = Join-Path $projectRoot '.venv\Scripts\python.exe'
@@ -69,12 +73,17 @@ try {
     }
     Push-Location backend
     try {
-        # Consistent SQLite backup before any migration, including WAL contents.
-        & $pythonExe -c 'from app.config import settings; from sqlalchemy.engine import make_url; from pathlib import Path; u=make_url(settings().database_url); print("sqlite-existing" if u.get_backend_name()=="sqlite" and u.database and Path(u.database).is_file() else "skip")' | ForEach-Object {
-            if ($_ -eq 'sqlite-existing') {
-                & $pythonExe -m app.manage backup-sqlite (Join-Path $projectRoot ('data/backups/pre-start-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.db'))
-                if ($LASTEXITCODE) { throw 'Backup falhou; migration não será executada.' }
-            }
+        # Backup consistente antes das migrations.
+        $backupPath = Join-Path $projectRoot (
+            'data\backups\pre-start-' +
+            (Get-Date -Format 'yyyyMMdd-HHmmss-fff') +
+            '.db'
+        )
+
+        & $pythonExe -m app.manage backup-sqlite $backupPath --if-exists
+
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Backup falhou. As migrations não serão executadas.'
         }
         & $pythonExe -m alembic upgrade head
         if ($LASTEXITCODE) { throw 'Falha nas migrations. Preserve o backup e consulte os logs.' }
