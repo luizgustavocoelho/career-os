@@ -47,6 +47,37 @@ def test_first_account_limit_sqlite(client, monkeypatch):
     assert result.status_code == 403
 
 
+def test_registration_limit_two_accounts_and_isolation(client, monkeypatch, vacancy):
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 2)
+
+    account(client, "primeira-conta@example.com")
+    job = save_job(client, vacancy)
+
+    assert client.get("/api/auth/config").json()["registration_open"] is True
+
+    with TestClient(app) as other:
+        account(other, "segunda-conta@example.com")
+
+        assert other.get("/api/auth/me").json()["email"] == ("segunda-conta@example.com")
+
+        assert other.get("/api/jobs").json()["total"] == 0
+        assert other.get(f"/api/jobs/{job['id']}").status_code == 404
+
+    assert client.get(f"/api/jobs/{job['id']}").status_code == 200
+    assert client.get("/api/auth/config").json()["registration_open"] is False
+
+    third = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Terceira conta",
+            "email": "terceira-conta@example.com",
+            "password": "testing-password-789!",
+        },
+    )
+    assert third.status_code == 403
+
+
 def test_tenant_isolation_every_domain(client, user, vacancy):
     job = save_job(client, vacancy)
     skill = client.post("/api/profile/skills", json={"name": "SQL"}).json()
