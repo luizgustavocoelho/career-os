@@ -280,3 +280,28 @@ def test_ai_schema_cache_and_untrusted_citations(client, user, monkeypatch):
 
     monkeypatch.setattr(OpenAIProvider, "structured", invalid)
     assert client.post("/api/coach", json={"body": "Conte minha história."}).status_code == 502
+
+
+def test_other_user_cannot_modify_or_delete_document(client, user):
+    created = client.post(
+        "/api/documents",
+        json={
+            "name": "Curriculo privado",
+            "text": "Conteudo reservado da conta principal.",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    document_id = created.json()["id"]
+
+    with TestClient(app) as other:
+        account(other, "isolamento-documentos@example.com")
+
+        assert other.get(f"/api/documents/{document_id}").status_code == 404
+
+        assert other.delete(f"/api/documents/{document_id}").status_code == 404
+
+        assert other.post(f"/api/documents/{document_id}/extract").status_code == 404
+
+    # O documento precisa continuar acessivel ao dono.
+    assert client.get(f"/api/documents/{document_id}").status_code == 200
