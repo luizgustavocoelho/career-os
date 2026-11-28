@@ -12,7 +12,7 @@ import { ErrorBox, Field } from "@/components/ui";
 const schema = z.object({
   name: z.string().max(160),
   email: z.email("Informe um e-mail válido."),
-  password: z.string().min(12, "Use pelo menos 12 caracteres.").max(128),
+  password: z.string().min(9, "Use pelo menos 9 caracteres.").max(128),
 });
 type Form = z.infer<typeof schema>;
 export default function Login() {
@@ -114,7 +114,7 @@ export default function Login() {
               <small className="text-danger">{errors.email.message}</small>
             )}
           </Field>
-          <Field label="Senha" hint="Pelo menos 12 caracteres.">
+          <Field label="Senha" hint="Pelo menos 9 caracteres.">
             <input
               type="password"
               autoComplete={registering ? "new-password" : "current-password"}

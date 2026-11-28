@@ -11,7 +11,7 @@ class Schema(BaseModel):
 class AuthInput(Schema):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=9, max_length=128)
     name: str = Field(default="", max_length=160)
 
 

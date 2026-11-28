@@ -361,3 +361,21 @@ def test_other_user_cannot_change_interview(client, user, vacancy):
         assert other.post(endpoint + "/prepare").status_code == 404
 
     assert client.post(endpoint + "/prepare").status_code == 200
+
+
+def test_password_minimum_nine_characters(client, monkeypatch):
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    def register(password):
+        return client.post(
+            "/api/auth/register",
+            json={
+                "name": "Usuario de teste",
+                "email": "senha-nove@example.com",
+                "password": password,
+            },
+        )
+
+    assert register("Abc123!x").status_code == 422
+    assert register("Abc123!xy").status_code == 201

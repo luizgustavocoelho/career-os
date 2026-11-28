@@ -107,9 +107,9 @@ def main():
             response.usage.total_tokens if response.usage else "não informados",
         )
     elif args.command == "reset-password":
-        password = getpass.getpass("Nova senha (mínimo 12 caracteres): ")
+        password = getpass.getpass("Nova senha (mínimo 9 caracteres): ")
         if (
-            len(password) < 12
+            len(password) < 9
             or len(password) > 128
             or password != getpass.getpass("Confirme a senha: ")
         ):
