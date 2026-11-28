@@ -305,3 +305,28 @@ def test_other_user_cannot_modify_or_delete_document(client, user):
 
     # O documento precisa continuar acessivel ao dono.
     assert client.get(f"/api/documents/{document_id}").status_code == 200
+
+
+def test_other_user_cannot_change_interview(client, user, vacancy):
+    job = save_job(client, vacancy)
+
+    created = client.post(
+        f"/api/applications/{job['application']['id']}/interviews",
+        json={
+            "title": "Entrevista privada",
+            "kind": "technical",
+            "scheduled_at": (now() + timedelta(days=1)).isoformat() + "Z",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    endpoint = f"/api/interviews/{created.json()['id']}"
+
+    with TestClient(app) as other:
+        account(other, "isolation-interview@example.com")
+
+        assert other.put(endpoint, json={"notes": "Tentativa indevida"}).status_code == 404
+
+        assert other.post(endpoint + "/prepare").status_code == 404
+
+    assert client.post(endpoint + "/prepare").status_code == 200
