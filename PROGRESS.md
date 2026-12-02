@@ -141,13 +141,36 @@
 - **Tests**: All 69 backend tests pass, 2 E2E tests pass
 - **Security**: User isolation via owned(), version-based optimistic locking, cascade delete, active goal tracked on User
 
+### EP-06 Career Gap Visual (M03) ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - Added CareerGap model with dimensions, gaps, filters, weights
+  - `backend/migrations/versions/48d27e983fb1_add_career_gap_model.py` - Migration
+  - `backend/app/schemas.py` - Added CareerGapDimension, CareerGapItem, CareerGapFilters, CareerGapCompute, CareerGapResponse schemas
+  - `backend/app/api/career_gap.py` - New API endpoints for compute, get, list, delete
+  - `backend/app/main.py` - Registered career_gap router
+- **Endpoints**:
+  - `POST /api/career-gap/compute` - Compute gap analysis (uses active goal or specified goal)
+  - `GET /api/career-gap/{gap_id}` - Get specific gap analysis
+  - `GET /api/career-gap` - List gap analyses (optionally filtered by goal)
+  - `DELETE /api/career-gap/{gap_id}` - Delete gap analysis
+- **Features**:
+  - Spider chart data (dimensions with coverage, required_level, user_level, evidence_status)
+  - Accessible table alternative (gaps with priority, frequency, criticality, distance, feasibility)
+  - Filters: target_role, seniority, work_model, location, time_window
+  - Evidence status: not_informed, declared, with_evidence, assessed
+  - Priority formula: frequency×0.30 + criticality×0.30 + distance×0.25 + feasibility×0.15
+  - Minimum job sample threshold (default 20) with clear warning
+  - Formula versioning for reproducibility (AC-303)
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, cached results with force_recompute option
+
 ---
 
 ## Next Actions
-1. EP-06 Career Gap Visual (spider chart + accessible table) - M03
-2. EP-07 Career Plan (timeline with milestones) - M04
-3. EP-09 Interview Simulator (text-based with rubric) - M05
-4. EP-10 ATS/Human Resumes (two export modes) - M07
-5. EP-05 Market Intelligence (real job sources) - M02
-6. EP-08 AI Gateway (cost control, consent, eval)
-7. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. EP-07 Career Plan (timeline with milestones) - M04
+2. EP-09 Interview Simulator (text-based with rubric) - M05
+3. EP-10 ATS/Human Resumes (two export modes) - M07
+4. EP-05 Market Intelligence (real job sources) - M02
+5. EP-08 AI Gateway (cost control, consent, eval)
+6. EP-11 UX/Accessibility (mobile, keyboard, no color-only)

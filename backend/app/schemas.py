@@ -260,6 +260,61 @@ class CareerGoalList(Schema):
     active_goal_id: str | None
 
 
+class CareerGapDimension(Schema):
+    name: str
+    coverage: float  # 0-1
+    required_level: int  # 1-5
+    user_level: int  # 0-5 (0 = not informed)
+    evidence_status: Literal["not_informed", "declared", "with_evidence", "assessed"]
+    job_count: int
+
+
+class CareerGapItem(Schema):
+    skill: str
+    priority: float
+    frequency: float  # how often appears in job requirements
+    criticality: float  # mandatory vs nice-to-have weight
+    distance: float  # required_level - user_level
+    feasibility: float  # learning feasibility 0-1
+    suggested_actions: list[str]
+
+
+class CareerGapFilters(Schema):
+    target_role: str | None = Field(default=None, max_length=160)
+    target_seniority: Literal["intern", "junior", "mid", "senior", "lead", "unknown"] | None = None
+    target_work_model: Literal["remote", "hybrid", "onsite", "unknown"] | None = None
+    target_location: str | None = Field(default=None, max_length=240)
+    time_window_days: int | None = Field(default=None, ge=1, le=365)
+    min_jobs_threshold: int = Field(default=20, ge=5, le=100)
+
+
+class CareerGapCompute(Schema):
+    goal_id: str | None = None
+    filters: CareerGapFilters | None = None
+    force_recompute: bool = False
+
+
+class CareerGapResponse(Schema):
+    id: str
+    goal_id: str
+    target_role: str | None
+    target_seniority: str | None
+    target_work_model: str | None
+    target_location: str | None
+    time_window_days: int | None
+    min_jobs_threshold: int
+    formula_version: str
+    weights: dict
+    dimensions: list[CareerGapDimension]
+    gaps: list[CareerGapItem]
+    job_sample_size: int
+    sufficient_sample: bool
+    status: str
+    error_message: str | None
+    version: int
+    created_at: str
+
+
 class SourceInput(Schema):
     provider: Literal["greenhouse", "lever"]
     board: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")

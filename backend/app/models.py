@@ -85,6 +85,39 @@ class CareerGoal(Owned, Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class CareerGap(Owned, Base):
+    __tablename__ = "career_gaps"
+    goal_id: Mapped[str] = mapped_column(
+        ForeignKey("career_goals.id", ondelete="CASCADE"), index=True
+    )
+    # Filters used for the analysis
+    target_role: Mapped[str | None] = mapped_column(String(160))
+    target_seniority: Mapped[str | None] = mapped_column(String(40))
+    target_work_model: Mapped[str | None] = mapped_column(String(40))
+    target_location: Mapped[str | None] = mapped_column(String(240))
+    time_window_days: Mapped[int | None] = mapped_column(Integer)
+    # Analysis parameters
+    min_jobs_threshold: Mapped[int] = mapped_column(Integer, default=20)
+    formula_version: Mapped[str] = mapped_column(String(30), default="v1")
+    weights: Mapped[dict] = mapped_column(
+        JSON, default=dict
+    )  # frequency, criticality, distance, feasibility
+    # Results
+    dimensions: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # [{name, coverage, required_level, user_level, evidence_status, job_count}]
+    gaps: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # [{skill, priority, frequency, criticality, distance, feasibility, suggested_actions}]
+    job_sample_size: Mapped[int] = mapped_column(Integer, default=0)
+    sufficient_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(
+        String(30), default="completed"
+    )  # completed, insufficient_sample, error
+    error_message: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class ProfileSkill(Owned, Base):
     __tablename__ = "profile_skills"
     __table_args__ = (UniqueConstraint("user_id", "normalized"),)
