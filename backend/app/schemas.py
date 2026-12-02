@@ -210,6 +210,56 @@ class CoachInput(Schema):
     job_id: str | None = None
 
 
+class CareerGoalInput(Schema):
+    title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=4000)
+    target_role: str | None = Field(default=None, max_length=160)
+    target_seniority: Literal["intern", "junior", "mid", "senior", "lead", "unknown"] | None = (
+        "unknown"
+    )
+    target_work_model: Literal["remote", "hybrid", "onsite", "unknown"] | None = "unknown"
+    target_location: str | None = Field(default=None, max_length=240)
+    deadline: datetime | None = None
+    hours_per_week: int | None = Field(default=None, ge=1, le=60)
+    budget: float | None = Field(default=None, ge=0)
+
+
+class CareerGoalUpdate(Schema):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=4000)
+    target_role: str | None = Field(default=None, max_length=160)
+    target_seniority: Literal["intern", "junior", "mid", "senior", "lead", "unknown"] | None = None
+    target_work_model: Literal["remote", "hybrid", "onsite", "unknown"] | None = None
+    target_location: str | None = Field(default=None, max_length=240)
+    deadline: datetime | None = None
+    hours_per_week: int | None = Field(default=None, ge=1, le=60)
+    budget: float | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+    version: int = Field(ge=1)
+
+
+class CareerGoalResponse(Schema):
+    id: str
+    title: str
+    description: str
+    target_role: str | None
+    target_seniority: str | None
+    target_work_model: str | None
+    target_location: str | None
+    deadline: str | None
+    hours_per_week: int | None
+    budget: float | None
+    is_active: bool
+    completed_at: str | None
+    version: int
+    created_at: str
+
+
+class CareerGoalList(Schema):
+    goals: list[CareerGoalResponse]
+    active_goal_id: str | None
+
+
 class SourceInput(Schema):
     provider: Literal["greenhouse", "lever"]
     board: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
@@ -319,3 +369,35 @@ class MFAStatus(Schema):
 
 class MFADisable(Schema):
     password: str = Field(min_length=9, max_length=128)
+
+
+class AIConsentKind(str):
+    PARSE_RESUME = "parse_resume"
+    PARSE_JOB = "parse_job"
+    ANALYZE_MATCH = "analyze_match"
+    GENERATE_MESSAGE = "generate_message"
+    PREPARE_INTERVIEW = "prepare_interview"
+    CAREER_COACH = "career_coach"
+
+
+class AIConsentRequest(Schema):
+    kind: Literal[
+        "parse_resume",
+        "parse_job",
+        "analyze_match",
+        "generate_message",
+        "prepare_interview",
+        "career_coach",
+    ]
+    granted: bool
+
+
+class AIConsentResponse(Schema):
+    kind: str
+    granted: bool
+    granted_at: str | None
+    revoked_at: str | None
+
+
+class AIConsentStatus(Schema):
+    consents: dict[str, AIConsentResponse]

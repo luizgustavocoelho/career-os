@@ -18,6 +18,7 @@ from app.api import (
     ai_consent,
     applications,
     auth,
+    career_goals,
     documents,
     insights,
     jobs,
@@ -187,6 +188,7 @@ for router in (
     applications.router,
     insights.router,
     searches.router,
+    career_goals.router,
     admin.router,
     ai_consent.router,
 ):

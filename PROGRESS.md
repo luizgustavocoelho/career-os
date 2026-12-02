@@ -120,6 +120,34 @@
 
 ---
 
+## Phase 2: First Commercial Loop (F1)
+
+### EP-04 Career Goals v2 ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - Added CareerGoal model, User.active_goal_id foreign key
+  - `backend/migrations/versions/1e5d574e8caa_add_career_goals_model.py` - Migration
+  - `backend/app/schemas.py` - Added CareerGoalInput, CareerGoalUpdate, CareerGoalResponse, CareerGoalList schemas
+  - `backend/app/api/career_goals.py` - New API endpoints for CRUD + activate/complete
+  - `backend/app/main.py` - Registered career_goals router
+- **Endpoints**:
+  - `GET /api/career-goals` - List all goals with active_goal_id
+  - `POST /api/career-goals` - Create goal (auto-deactivates other active)
+  - `GET /api/career-goals/{id}` - Get specific goal
+  - `PATCH /api/career-goals/{id}` - Update goal with optimistic locking (version)
+  - `DELETE /api/career-goals/{id}` - Delete goal
+  - `POST /api/career-goals/{id}/activate` - Activate goal (deactivates others)
+  - `POST /api/career-goals/{id}/complete` - Mark goal as completed
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), version-based optimistic locking, cascade delete, active goal tracked on User
+
+---
+
 ## Next Actions
-1. Continue through remaining Phase 1 priorities (if any)
-2. Begin Phase 2 priorities per ROADMAP.md
+1. EP-06 Career Gap Visual (spider chart + accessible table) - M03
+2. EP-07 Career Plan (timeline with milestones) - M04
+3. EP-09 Interview Simulator (text-based with rubric) - M05
+4. EP-10 ATS/Human Resumes (two export modes) - M07
+5. EP-05 Market Intelligence (real job sources) - M02
+6. EP-08 AI Gateway (cost control, consent, eval)
+7. EP-11 UX/Accessibility (mobile, keyboard, no color-only)

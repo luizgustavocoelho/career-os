@@ -44,6 +44,8 @@ class User(Record, Base):
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     mfa_totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     mfa_webauthn_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    active_goal_id: Mapped[str | None] = mapped_column(ForeignKey("career_goals.id"), nullable=True)
 
 
 class SessionToken(Owned, Base):
@@ -64,6 +66,22 @@ class Profile(Owned, Base):
     __tablename__ = "profiles"
     __table_args__ = (UniqueConstraint("user_id"),)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class CareerGoal(Owned, Base):
+    __tablename__ = "career_goals"
+    title: Mapped[str] = mapped_column(String(240))
+    description: Mapped[str] = mapped_column(Text, default="")
+    target_role: Mapped[str | None] = mapped_column(String(160))
+    target_seniority: Mapped[str | None] = mapped_column(String(40))
+    target_work_model: Mapped[str | None] = mapped_column(String(40))
+    target_location: Mapped[str | None] = mapped_column(String(240))
+    deadline: Mapped[datetime | None] = mapped_column(DateTime)
+    hours_per_week: Mapped[int | None] = mapped_column(Integer)
+    budget: Mapped[float | None] = mapped_column(Float)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
 
@@ -265,6 +283,17 @@ class AIUsage(Owned, Base):
     output: Mapped[dict | None] = mapped_column(JSON)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(30), default="running")
+
+
+class AIConsent(Owned, Base):
+    __tablename__ = "ai_consents"
+    kind: Mapped[str] = mapped_column(
+        String(60)
+    )  # parse_resume, parse_job, analyze_match, generate_message, prepare_interview, career_coach
+    granted: Mapped[bool] = mapped_column(Boolean, default=False)
+    granted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint("user_id", "kind"),)
 
 
 class Task(Owned, Base):
