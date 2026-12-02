@@ -295,6 +295,48 @@
 
 ---
 
+### EP-07 Career Plan (M04) ✅ COMPLETED
+- **Commit**: 9277428
+- **Backend**: Already implemented in previous commits
+  - `backend/app/models.py` - CareerPlan, CareerPlanMilestone models with dependencies, resources, status tracking
+  - `backend/migrations/versions/6d14a710a554_add_career_plan_models.py` - Migration
+  - `backend/app/schemas.py` - CareerPlanInput, CareerPlanUpdate, CareerPlanResponse, CareerPlanMilestoneInput, CareerPlanMilestoneUpdate, CareerPlanMilestoneResponse, CareerPlanResource schemas
+  - `backend/app/api/career_plan.py` - Full CRUD for plans and milestones, dependency validation, circular dependency prevention, completion/reopen logic
+  - `backend/app/main.py` - Registered career_plan router
+- **Frontend** (this commit):
+  - `frontend/src/components/shell.tsx` - Added navigation item with Map icon
+  - `frontend/src/app/(workspace)/plan/page.tsx` - Full plan management UI
+  - `frontend/src/lib/api.ts` - Added del() function
+  - `frontend/src/lib/types.ts` - Added CareerPlan types
+- **Endpoints**:
+  - `POST /api/career-plans` - Create plan for a goal
+  - `GET /api/career-plans` - List all plans
+  - `GET /api/career-plans/{plan_id}` - Get plan with milestones
+  - `PATCH /api/career-plans/{plan_id}` - Update plan (optimistic locking via version)
+  - `DELETE /api/career-plans/{plan_id}` - Delete plan and milestones
+  - `POST /api/career-plans/{plan_id}/milestones` - Add milestone
+  - `GET /api/career-plans/{plan_id}/milestones` - List milestones
+  - `GET /api/career-plans/{plan_id}/milestones/{milestone_id}` - Get milestone
+  - `PATCH /api/career-plans/{plan_id}/milestones/{milestone_id}` - Update milestone (optimistic locking)
+  - `DELETE /api/career-plans/{plan_id}/milestones/{milestone_id}` - Delete milestone
+  - `POST /api/career-plans/{plan_id}/milestones/{milestone_id}/complete` - Mark completed with optional evidence
+  - `POST /api/career-plans/{plan_id}/milestones/{milestone_id}/reopen` - Reopen completed milestone
+- **Features**:
+  - Plan linked to career goal (one plan per goal via unique constraint)
+  - Horizon (weeks), hours/week, budget configuration
+  - Status: draft, active, paused, completed with timestamps
+  - Milestones with title, description, order, dependencies (DAG), estimated weeks, start week, target date
+  - Completion criteria and resources with access type verification (free/freemium/paid/subscription)
+  - Circular dependency detection and prevention
+  - Automatic plan completion when all milestones done
+  - Progress bar visualization
+  - Works without AI (basic templates) per FR-403
+  - No deadline presented as employment guarantee (AC-402)
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, optimistic locking, cascade delete, 404 for other users' data
+
+---
+
 ### EP-11 UX/Accessibility (mobile, keyboard, no color-only) ✅ COMPLETED
 - **Commit**: fd258a4
 - **Files**:
@@ -323,4 +365,6 @@
 ---
 
 ## Next Actions
-1. Review remaining Phase 2 epics (EP-01 through EP-03, EP-07) for completion status
+1. Review remaining Phase 1 priorities (EP-01 Identity/SaaS Accounts, EP-02 Privacy/Data, EP-03 Staging/Operations) for completion status
+2. All Phase 2 (F1) epics now complete: EP-04, EP-05, EP-06, EP-07, EP-08, EP-09, EP-10, EP-11
+3. Consider moving to Phase 3 (F2 - Closed Beta) preparation
