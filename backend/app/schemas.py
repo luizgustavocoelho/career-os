@@ -648,6 +648,26 @@ class MFADisable(Schema):
     password: str = Field(min_length=9, max_length=128)
 
 
+class MFALoginChallenge(Schema):
+    """Response indicating MFA is required to complete login."""
+
+    mfa_required: bool = True
+    user_id: str
+    mfa_totp_enabled: bool
+    mfa_webauthn_enabled: bool
+    backup_codes_remaining: int
+    challenge_token: str  # Short-lived token to complete MFA login
+
+
+class MFALoginVerify(Schema):
+    """Request to verify MFA during login."""
+
+    challenge_token: str
+    method: Literal["totp", "webauthn", "backup"]
+    code: str | None = None  # For TOTP or backup code
+    credential: dict | None = None  # For WebAuthn
+
+
 class AIConsentKind(str):
     PARSE_RESUME = "parse_resume"
     PARSE_JOB = "parse_job"

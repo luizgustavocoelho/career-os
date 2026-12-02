@@ -88,19 +88,26 @@ def update_consent(
 
 def check_ai_consent(db: Session, user_id: str, kind: str) -> bool:
     """Check if user has granted consent for a specific AI operation.
-    Falls back to global ai_consent flag for backward compatibility."""
-    # Check granular consent first
+    Explicit revocation (consent record with granted=False) takes precedence over global flag."""
+    # Check granular consent - get any consent record for this kind
     consent = db.scalar(
-        select(AIConsent).where(
-            AIConsent.user_id == user_id, AIConsent.kind == kind, AIConsent.granted.is_(True)
-        )
+        select(AIConsent).where(AIConsent.user_id == user_id, AIConsent.kind == kind)
     )
     if consent:
-        return True
-    # Fallback: check global ai_consent flag in profile
+        # Explicit consent record exists - return its granted status (True or False)
+        # This ensures explicit revocation overrides global flag
+        print(
+            f"DEBUG check_ai_consent: found explicit consent for {kind}: granted={consent.granted}"
+        )
+        return consent.granted
+    # No consent record exists - fall back to global ai_consent flag in profile
     from app.models import Profile
 
     profile = db.scalar(select(Profile).where(Profile.user_id == user_id))
+    ai_consent_val = profile.data.get("ai_consent") if profile else None
+    print(
+        f"DEBUG check_ai_consent: no explicit consent for {kind}, profile={profile is not None}, ai_consent={ai_consent_val}"
+    )
     if profile and profile.data.get("ai_consent"):
         return True
     return False

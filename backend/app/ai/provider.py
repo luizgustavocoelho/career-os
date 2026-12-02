@@ -59,17 +59,19 @@ class OpenAIProvider:
 
 
 def run_ai(db, user_id, kind, instruction, context, schema: type[T]) -> T:
+    # Check granular AI consent FIRST - this must happen before API key check
+    # so that 403 is returned when consent is missing, regardless of AI configuration
+    from app.api.ai_consent import check_ai_consent
+
+    if not check_ai_consent(db, user_id, kind):
+        raise HTTPException(403, f"Consentimento não concedido para a operação de IA: {kind}.")
+
     cfg = settings()
     if not cfg.openai_api_key:
         raise HTTPException(
             503,
             "IA não configurada. Defina OPENAI_API_KEY no arquivo .env da raiz e reinicie a API.",
         )
-    # Check granular AI consent
-    from app.api.ai_consent import check_ai_consent
-
-    if not check_ai_consent(db, user_id, kind):
-        raise HTTPException(403, f"Consentimento não concedido para a operação de IA: {kind}.")
     packed = json.dumps(
         [kind, instruction, context, cfg.ai_model, PROMPT_VERSION],
         sort_keys=True,

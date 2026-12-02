@@ -28,6 +28,7 @@ from app.services.mfa import (
     create_totp_secret,
     create_webauthn_authentication_options,
     create_webauthn_registration_options,
+    decrypt_secret,
     disable_all_mfa,
     disable_totp,
     disable_webauthn,
@@ -82,13 +83,16 @@ def totp_setup(
 
     # Cria segredo TOTP
     totp_secret = create_totp_secret(db, user)
+    # Retorna o segredo em plaintext para o usuário configurar no autenticador
+    # O segredo armazenado no banco já está criptografado (totp_secret.secret)
+    plaintext_secret = decrypt_secret(totp_secret.secret)
     qr_code_url = get_totp_uri(totp_secret.secret, user.email)
 
     # Gera códigos de backup
     backup_codes = create_backup_codes(db, user)
 
     return MFASetupTOTPResponse(
-        secret=totp_secret.secret,
+        secret=plaintext_secret,
         qr_code_url=qr_code_url,
         backup_codes=backup_codes,
     )

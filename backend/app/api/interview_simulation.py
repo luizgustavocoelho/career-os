@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.provider import run_ai
+from app.ai.gateway import PROMPT_VERSION, AITaskSpec, get_gateway, run_ai_gateway
 from app.db import get_db
 from app.models import (
     InterviewFeedback,
@@ -503,7 +503,7 @@ def start_simulation(
         raise HTTPException(409, f"Simulação não pode ser iniciada (status: {sim.status}).")
 
     # Check AI consent
-    from app.ai.provider import check_ai_consent
+    from app.api.ai_consent import check_ai_consent
 
     if not check_ai_consent(db, user.id, "prepare_interview"):
         raise HTTPException(403, "Consentimento para preparação de entrevista não concedido.")
@@ -519,8 +519,12 @@ def start_simulation(
     from app.ai.provider import Advice
 
     try:
-        result = run_ai(db, user.id, "prepare_interview", prompt, context, Advice)
-        questions_data = result.advice if hasattr(result, "advice") else result
+        result = run_ai_gateway(db, user.id, "prepare_interview", prompt, context, Advice)
+        # The gateway returns Advice object with body, citations, missing_information
+        # Parse the body as JSON to get questions array
+        import json
+
+        questions_data = json.loads(result.body)
     except Exception:
         # Fallback to rule-based questions
         questions_data = _generate_fallback_questions(sim, job)
@@ -687,7 +691,7 @@ def finish_simulation(
         return _serialize_simulation(sim, questions, responses, existing_feedback)
 
     # Check AI consent for career_coach (used for feedback)
-    from app.ai.provider import check_ai_consent
+    from app.api.ai_consent import check_ai_consent
 
     if not check_ai_consent(db, user.id, "career_coach"):
         raise HTTPException(403, "Consentimento para coaching de carreira não concedido.")
@@ -717,11 +721,21 @@ def finish_simulation(
     from app.ai.provider import Advice
 
     try:
-        result = run_ai(db, user.id, "career_coach", prompt, context, Advice)
-        feedback_data = result.advice if hasattr(result, "advice") else result
-        ai_usage_id = result.ai_usage_id if hasattr(result, "ai_usage_id") else None
-        model_used = result.model_used if hasattr(result, "model_used") else "unknown"
-        prompt_version = result.prompt_version if hasattr(result, "prompt_version") else "unknown"
+        gateway = get_gateway(db)
+        spec = AITaskSpec(
+            kind="career_coach",
+            instruction=prompt,
+            context=context,
+            schema=Advice,
+            user_id=user.id,
+        )
+        result = gateway.execute(spec)
+        feedback_data = result.output
+        ai_usage_id = None  # Would need to query AIUsage to get this
+        model_used = (
+            result.output.model if hasattr(result.output, "model") else gateway.cfg.ai_model
+        )
+        prompt_version = PROMPT_VERSION
     except Exception:
         # Fallback to rule-based feedback
         feedback_data = _generate_fallback_feedback(questions, responses)

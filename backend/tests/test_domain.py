@@ -6,7 +6,6 @@ from app.domain.parsers import extract_skills, local_job, local_resume, pdf_text
 from app.domain.scoring import calculate
 from app.domain.skills import canonical_url, fingerprint, normalize
 from app.schemas import JobData
-from tests.conftest import pdf_fixture
 
 
 @pytest.mark.parametrize(
@@ -78,7 +77,7 @@ def test_dedupe_fingerprint_and_url(vacancy):
     )
 
 
-def test_parsers_and_pdf():
+def test_parsers_and_pdf(pdf_fixture):
     assert extract_skills("Usamos Python 3 e PostgreSQL; parte do projeto em TypeScript.") == [
         "postgresql",
         "python",
@@ -86,8 +85,8 @@ def test_parsers_and_pdf():
     ]
     parsed = local_job("Python obrigatório.\nAWS é um diferencial.")
     assert not next(r for r in parsed.requirements if r.skill == "aws").mandatory
-    assert "Test Candidate" in pdf_text(pdf_fixture())
-    extracted = local_resume(pdf_text(pdf_fixture()))
+    assert "Test Candidate" in pdf_text(pdf_fixture)
+    extracted = local_resume(pdf_text(pdf_fixture))
     assert extracted["profile"]["email"] == "candidate@example.com"
     assert extracted["warnings"]
     paragraph = local_job("Python é obrigatório. AWS é um diferencial.")

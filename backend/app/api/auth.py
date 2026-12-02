@@ -1,5 +1,5 @@
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select, text
@@ -7,13 +7,22 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import EmailVerificationToken, PasswordResetToken, Profile, SessionToken, User
+from app.models import (
+    EmailVerificationToken,
+    PasswordResetToken,
+    Profile,
+    SessionToken,
+    TOTPSecret,
+    User,
+)
 from app.schemas import (
     DNA,
     AccountDeletionConfirm,
     AuthInput,
     EmailVerificationConfirm,
     EmailVerificationRequest,
+    MFALoginChallenge,
+    MFALoginVerify,
     PasswordResetConfirm,
     PasswordResetRequest,
 )
@@ -30,8 +39,33 @@ from app.security import (
     user_count,
 )
 from app.services.email import send_password_reset_email, send_verification_email
+from app.services.mfa import (
+    verify_and_consume_backup_code,
+    verify_totp_code,
+    verify_webauthn_authentication,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Armazenamento temporário de desafios MFA para login (em produção usar Redis ou banco)
+_mfa_login_challenges: dict[str, tuple[str, datetime]] = {}
+
+
+def _store_mfa_login_challenge(user_id: str, challenge_token: str) -> None:
+    """Armazena desafio MFA para login com expiração de 5 minutos."""
+    _mfa_login_challenges[challenge_token] = (user_id, now() + timedelta(minutes=5))
+
+
+def _get_and_remove_mfa_login_challenge(challenge_token: str) -> str | None:
+    """Recupera e remove desafio MFA para login se não expirado."""
+    if challenge_token not in _mfa_login_challenges:
+        return None
+    user_id, expires_at = _mfa_login_challenges[challenge_token]
+    if now() > expires_at:
+        del _mfa_login_challenges[challenge_token]
+        return None
+    del _mfa_login_challenges[challenge_token]
+    return user_id
 
 
 @router.get("/config")
@@ -89,6 +123,77 @@ def login(
     valid = check_password(encoded, body.password)
     if not user or not valid:
         raise HTTPException(401, "E-mail ou senha incorretos.")
+
+    # Check if MFA is enabled
+    if user.mfa_enabled:
+        # Generate challenge token for MFA verification
+        challenge_token = secrets.token_urlsafe(32)
+        _store_mfa_login_challenge(user.id, challenge_token)
+
+        # Get backup codes remaining
+        from app.services.mfa import get_backup_codes_remaining
+
+        backup_codes_remaining = get_backup_codes_remaining(db, user)
+
+        # Return MFA challenge instead of creating session
+        return MFALoginChallenge(
+            user_id=user.id,
+            mfa_totp_enabled=user.mfa_totp_enabled,
+            mfa_webauthn_enabled=user.mfa_webauthn_enabled,
+            backup_codes_remaining=backup_codes_remaining,
+            challenge_token=challenge_token,
+        )
+
+    # No MFA required, create session directly
+    return create_session(db, user, response)
+
+
+@router.post("/login/mfa")
+def login_mfa(
+    body: MFALoginVerify,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Complete MFA verification during login."""
+    throttle(db, "login-mfa:" + (request.client.host if request.client else "local"), 10)
+
+    # Validate challenge token
+    user_id = _get_and_remove_mfa_login_challenge(body.challenge_token)
+    if not user_id:
+        raise HTTPException(400, "Desafio MFA inválido ou expirado. Tente fazer login novamente.")
+
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(400, "Usuário não encontrado.")
+
+    # Verify MFA based on method
+    if body.method == "totp":
+        if not body.code:
+            raise HTTPException(400, "Código TOTP obrigatório.")
+        totp_secret = db.query(TOTPSecret).filter(TOTPSecret.user_id == user.id).first()
+        if not totp_secret or not totp_secret.confirmed_at:
+            raise HTTPException(400, "TOTP não configurado.")
+        if not verify_totp_code(totp_secret.secret, body.code):
+            raise HTTPException(401, "Código TOTP inválido.")
+
+    elif body.method == "backup":
+        if not body.code:
+            raise HTTPException(400, "Código de backup obrigatório.")
+        if not verify_and_consume_backup_code(db, user, body.code):
+            raise HTTPException(401, "Código de backup inválido ou já utilizado.")
+
+    elif body.method == "webauthn":
+        if not body.credential:
+            raise HTTPException(400, "Credencial WebAuthn obrigatória.")
+        cred = verify_webauthn_authentication(db, user, body.credential, body.challenge_token)
+        if not cred:
+            raise HTTPException(401, "Autenticação WebAuthn falhou.")
+
+    else:
+        raise HTTPException(400, "Método MFA inválido.")
+
+    # MFA verified, create session
     return create_session(db, user, response)
 
 

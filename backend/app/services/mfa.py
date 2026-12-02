@@ -21,6 +21,7 @@ from webauthn.helpers.structs import (
 from app.config import settings
 from app.models import BackupCode, TOTPSecret, User, WebAuthnCredential
 from app.security import hasher, now
+from app.security.encryption import decrypt_secret, encrypt_secret
 
 
 def generate_totp_secret() -> str:
@@ -28,8 +29,9 @@ def generate_totp_secret() -> str:
     return pyotp.random_base32()
 
 
-def get_totp_uri(secret: str, email: str) -> str:
-    """Gera a URI TOTP para QR code."""
+def get_totp_uri(encrypted_secret: str, email: str) -> str:
+    """Gera a URI TOTP para QR code usando segredo criptografado."""
+    secret = decrypt_secret(encrypted_secret)
     cfg = settings()
     return pyotp.totp.TOTP(secret).provisioning_uri(
         name=email,
@@ -37,8 +39,9 @@ def get_totp_uri(secret: str, email: str) -> str:
     )
 
 
-def verify_totp_code(secret: str, code: str) -> bool:
-    """Verifica um código TOTP."""
+def verify_totp_code(encrypted_secret: str, code: str) -> bool:
+    """Verifica um código TOTP usando segredo criptografado."""
+    secret = decrypt_secret(encrypted_secret)
     totp = pyotp.TOTP(secret)
     return totp.verify(code, valid_window=1)
 
@@ -67,7 +70,8 @@ def create_totp_secret(db: Session, user: User) -> TOTPSecret:
     db.query(TOTPSecret).filter(TOTPSecret.user_id == user.id).delete()
 
     secret = generate_totp_secret()
-    totp_secret = TOTPSecret(user_id=user.id, secret=secret)
+    encrypted_secret = encrypt_secret(secret)
+    totp_secret = TOTPSecret(user_id=user.id, secret=encrypted_secret)
     db.add(totp_secret)
     db.flush()
     return totp_secret

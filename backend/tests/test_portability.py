@@ -9,13 +9,13 @@ from sqlalchemy import create_engine, select, text
 from app.db import Base
 from app.models import Document, User
 from app.services.migration import MigrationConflict, transfer
-from tests.conftest import account, pdf_fixture
+from tests.conftest import account
 
 
-def test_export_owner_and_no_credentials(client, user, vacancy):
+def test_export_owner_and_no_credentials(client, user, vacancy, pdf_fixture):
     client.post("/api/jobs", json=vacancy)
     client.post(
-        "/api/documents/upload", files={"file": ("fixture.pdf", pdf_fixture(), "application/pdf")}
+        "/api/documents/upload", files={"file": ("fixture.pdf", pdf_fixture, "application/pdf")}
     )
     first = client.get("/api/export")
     assert first.status_code == 200
@@ -65,7 +65,7 @@ def test_resume_selection_exports_and_stale_version(client, user, vacancy):
     )
 
 
-def test_transfer_dry_run_repeat_and_conflict(database, user, tmp_path):
+def test_transfer_dry_run_repeat_and_conflict(database, user, tmp_path, pdf_fixture):
     source = database.kw["bind"]
     target = create_engine("sqlite:///" + str(tmp_path / "target.db"))
     Base.metadata.create_all(target)
@@ -74,7 +74,7 @@ def test_transfer_dry_run_repeat_and_conflict(database, user, tmp_path):
             conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
             conn.execute(text("INSERT INTO alembic_version VALUES ('test')"))
     with database() as db:
-        parent = Document(user_id=user["id"], name="Original", text="Fatos", content=pdf_fixture())
+        parent = Document(user_id=user["id"], name="Original", text="Fatos", content=pdf_fixture)
         db.add(parent)
         db.flush()
         db.add(Document(user_id=user["id"], name="Derivado", text="Fatos", parent_id=parent.id))

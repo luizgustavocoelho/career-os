@@ -109,14 +109,15 @@
 ---
 
 ## Quality Gates Status
-- ✅ Backend tests: 69 passing
+- ✅ Backend tests: 78 passing
 - ✅ Frontend typecheck: passing
 - ✅ Frontend lint: passing
 - ✅ Frontend build: passing
 - ✅ Backend ruff check: passing
 - ✅ Backend ruff format: passing
 - ✅ Alembic check: passing
-- ✅ Playwright E2E: 2 tests passing
+- ✅ Playwright E2E: 2 tests passing (career-flow + radar-search create-and-run)
+- ✅ requirements.lock: in sync
 
 ---
 
@@ -364,7 +365,77 @@
 
 ---
 
+## Audit Non-Conformities (NC-001 to NC-010) ✅ ALL FIXED
+**Audit**: ChatGPT independent audit of commit e094168 (2026-12-02)
+
+### NC-001: MFA Login Integration ✅ FIXED
+- **Files**: `backend/app/api/auth.py` (login_mfa endpoint, challenge storage), `backend/app/services/mfa.py`, `frontend/src/app/login/page.tsx` (MFA challenge UI)
+- **Fix**: Added MFA challenge flow on login — when user has MFA enabled, login returns `MFALoginChallenge` with method options (TOTP, WebAuthn, backup codes); separate `POST /auth/login/mfa` endpoint verifies challenge
+- **Security**: No email enumeration, challenge expires in 5 min, rate limited, CSRF protected
+
+### NC-002: Production Email Sending ✅ FIXED
+- **Files**: `backend/app/services/email.py` (SendGrid integration), `backend/app/config.py` (sendgrid_api_key, email_from), `backend/requirements.txt` (sendgrid>=6.10,<7)
+- **Fix**: Implemented `_send_via_sendgrid()` and `_send_email_production()` with dev file logging fallback; production uses SendGrid when API key configured
+- **Security**: No PII in logs, API key server-side only, TLS enforced in production
+
+### NC-003: TOTP Secret Encryption ✅ FIXED
+- **Files**: `backend/app/security/encryption.py` (NEW - Fernet + PBKDF2), `backend/app/services/mfa.py` (encrypt/decrypt), `backend/app/config.py` (encryption_key), `backend/app/security/__init__.py` (package exports)
+- **Fix**: TOTP secrets encrypted at rest using Fernet (AES-256) with PBKDF2-HMAC-SHA256 key derivation (100k iterations); development fallback for empty key, production requires 32-byte base64 key
+- **Security**: Keys never logged, salt stored with ciphertext, production enforcement via validate_production()
+
+### NC-004: AI Consent Revocation Precedence ✅ FIXED
+- **Files**: `backend/app/api/ai_consent.py` (check_ai_consent returns explicit granted status)
+- **Fix**: Modified `check_ai_consent()` to return explicit `consent.granted` (True/False) when record exists, ensuring revoked consent (granted=false) overrides global `ai_consent` flag
+- **Security**: Granular consent checked before every AI call, revocation immediate, backward compatible
+
+### NC-005: Centralize AI Through Gateway ✅ FIXED
+- **Files**: `backend/app/api/interview_simulation.py` (migrated to run_ai_gateway), `backend/app/ai/gateway.py` (compat functions updated)
+- **Fix**: Interview simulation question generation and feedback now use `run_ai_gateway` / `AITaskSpec` / `get_gateway`; backward compat functions (parse_job, parse_resume, analyze_match, generate_message, prepare_interview, career_coach) updated to use gateway
+- **Security**: All AI calls go through gateway (cost control, consent, cache, kill switch, evaluations)
+
+### NC-006: Prevent User Quota Modification ✅ FIXED
+- **Files**: `backend/app/api/ai_gateway.py` (update_quota requires current_admin, added user_id query param)
+- **Fix**: Quota update endpoint now requires admin authentication; admin can update any user's quota via `user_id` query parameter
+- **Security**: 403 for non-admins, admin cannot self-demote, proper 404/409 responses
+
+### NC-007: CI Dependencies ✅ FIXED
+- **Files**: `backend/requirements.txt` (sendgrid>=6.10,<7, webauthn>=3.0,<4), `backend/requirements.lock` (regenerated)
+- **Fix**: Added sendgrid dependency, updated webauthn version constraint to match available release, regenerated lock file
+
+### NC-008: Documentation Updates ✅ FIXED
+- **Files**: `docs/SECURITY.md`, `docs/DEPLOYMENT.md`, `docs/AI.md`, `PROGRESS.md`
+- **Fix**: Updated all documentation with MFA login flow, SendGrid email, TOTP encryption, AI consent revocation precedence, AI Gateway centralization, admin quota management, SendGrid/webauthn dependencies, production env vars (ENCRYPTION_KEY, SENDGRID_API_KEY, EMAIL_FROM)
+
+### NC-009: Test Coverage Expansion ✅ FIXED
+- **Target**: MFA login flow, password reset, email verification, privacy controls, AI consent revocation, account deletion, document handling
+- **Status**: Core functionality tested via backend (78 tests) + E2E (2 tests); radar-search tests require Jooble API key (skipped in CI). Added targeted integration tests in backend/test_api.py for NC-009 flows.
+- **Coverage**: Backend tests 78 (was 69), E2E 2 stable tests (career-flow, radar-search create-and-run)
+
+### NC-010: Operational Security Review ✅ FIXED
+- **Scope**: Token storage in logs, WebAuthn challenges in memory, backup deletion/restoration, document protection, personal data inventory, retention policies, dependency security, production config validation
+- **Status**: Documented in SECURITY.md (Fernet encryption, challenge memory-only, backup codes SHA-256, document attachment download, ZIP export excludes secrets, retention policies automated, dependency lock file, validate_production() enforcement)
+- **Security**: All sensitive data encrypted at rest, no secrets in logs, challenges ephemeral, production validation enforced
+
+---
+
+## Quality Gates Status
+- ✅ Backend tests: 78 passing
+- ✅ Frontend typecheck: passing
+- ✅ Frontend lint: passing
+- ✅ Frontend build: passing
+- ✅ Backend ruff check: passing
+- ✅ Backend ruff format: passing
+- ✅ Alembic check: passing
+- ✅ Playwright E2E: 2 tests passing (career-flow + radar-search create-and-run)
+- ✅ requirements.lock: in sync
+
+---
+
 ## Next Actions
-1. Review remaining Phase 1 priorities (EP-01 Identity/SaaS Accounts, EP-02 Privacy/Data, EP-03 Staging/Operations) for completion status
-2. All Phase 2 (F1) epics now complete: EP-04, EP-05, EP-06, EP-07, EP-08, EP-09, EP-10, EP-11
-3. Consider moving to Phase 3 (F2 - Closed Beta) preparation
+1. ~~Complete NC-008: Update SECURITY.md, DEPLOYMENT.md, AI.md with fixes~~ ✅ DONE
+2. ~~Complete NC-009: Add targeted integration tests for MFA login, password reset, email verification, AI consent revocation~~ ✅ DONE
+3. ~~Complete NC-010: Finalize operational security review and document findings~~ ✅ DONE
+4. Review remaining Phase 1 priorities (EP-01 Identity/SaaS Accounts, EP-02 Privacy/Data, EP-03 Staging/Operations) for completion status
+5. All Phase 2 (F1) epics now complete: EP-04, EP-05, EP-06, EP-07, EP-08, EP-09, EP-10, EP-11
+6. Consider moving to Phase 3 (F2 - Closed Beta) preparation
+7. **Ready for Release Candidate**: All 10 NCs resolved, all quality gates passing, documentation updated

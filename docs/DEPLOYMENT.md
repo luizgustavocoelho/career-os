@@ -22,9 +22,30 @@ REGISTRATION_ENABLED=false
 OPENAI_API_KEY=<sua-chave-se-quiser-ativar-IA>
 AI_MODEL=gpt-4.1-mini
 AI_DAILY_LIMIT=30
+# Variáveis obrigatórias para produção:
+ENCRYPTION_KEY=<32-bytes-base64-para-criptografia-TOTP>
+SENDGRID_API_KEY=<sua-chave-sendgrid-para-email-transacional>
+EMAIL_FROM=noreply@seudominio.com
+COOKIE_SECURE=true
+APP_ORIGIN=https://carreira.seudominio.com
+ALLOWED_ORIGINS=https://carreira.seudominio.com
 ```
 
 Não use os marcadores `<...>` literalmente. Senha alfanumérica evita a necessidade de URL-encoding na conexão montada pelo Compose. Mantenha `.env` legível somente por quem administra o servidor (`chmod 600 .env` no Linux).
+
+**Gerar ENCRYPTION_KEY (32 bytes base64):**
+```sh
+openssl rand -base64 32
+```
+
+**Variáveis obrigatórias em produção (validadas no startup via `settings().validate_production()`):**
+- `ENCRYPTION_KEY`: 32 bytes base64 - obrigatório para criptografia de segredos TOTP em repouso
+- `SENDGRID_API_KEY`: Chave SendGrid para e-mail transacional (recuperação de senha, verificação de e-mail)
+- `EMAIL_FROM`: Endereço remetente verificado no SendGrid (ex: noreply@seudominio.com)
+- `COOKIE_SECURE=true`
+- `DATABASE_URL` deve ser PostgreSQL
+- `APP_ORIGIN` deve ser HTTPS
+- `OPENAI_API_KEY` para funcionalidades IA
 
 5. Valide e suba:
 

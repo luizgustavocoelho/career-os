@@ -78,6 +78,7 @@ def vacancy():
     }
 
 
+@pytest.fixture
 def pdf_fixture():
     from io import BytesIO
 

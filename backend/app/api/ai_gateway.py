@@ -217,13 +217,16 @@ def update_quota(
     kind: str,
     plan: str,
     body: QuotaUpdateRequest,
-    user=Depends(current_user),
+    admin=Depends(current_admin),
     db: Session = Depends(get_db, scope="function"),
+    user_id: str | None = Query(None, description="User ID to update quota for (admin only)"),
 ):
-    """Update quota limits (user can only increase their own limits within bounds)."""
+    """Update quota limits (admin only)."""
+    # Admin can update quota for any user, or for a specific user if user_id provided
+    target_user_id = user_id or admin.id
     quota = db.scalar(
         select(AIQuota).where(
-            AIQuota.user_id == user.id,
+            AIQuota.user_id == target_user_id,
             AIQuota.kind == kind,
             AIQuota.plan == plan,
         )

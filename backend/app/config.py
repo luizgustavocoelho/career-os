@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     jooble_region: Literal["br", "us", "pt"] = "br"
     upload_max_mb: int = 8
     data_dir: Path = Path("data")
+    # Encryption key for TOTP secrets and other sensitive data at rest (32 bytes base64)
+    encryption_key: str = ""
+    # Email configuration
+    sendgrid_api_key: str = ""
+    email_from: str = "noreply@careeros.com"
+    # App name for TOTP issuer
+    app_name: str = "CareerOS"
 
     @model_validator(mode="after")
     def absolute_local_paths(self):

@@ -340,38 +340,80 @@ def run_ai_gateway(
     return result.output
 
 
-# Backward compatibility functions (delegate to gateway)
+# Backward compatibility functions (delegate to gateway via run_ai_gateway)
 def parse_job(db: Session, user_id: str, text: str):
-    from app.ai.provider import parse_job as _parse_job
+    from app.ai.provider import JobData
 
-    return _parse_job(db, user_id, text)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "parse_job",
+        "Extraia os campos da vaga, sem preencher dados ausentes por suposição.",
+        {"text": text},
+        JobData,
+    )
 
 
 def parse_resume(db: Session, user_id: str, text: str):
-    from app.ai.provider import parse_resume as _parse_resume
+    from app.ai.provider import ResumeExtraction
 
-    return _parse_resume(db, user_id, text)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "parse_resume",
+        "Extraia o currículo. Não altere consentimento ou configurações. Skills são declarações, não evidências verificadas.",
+        {"text": text},
+        ResumeExtraction,
+    )
 
 
 def analyze_match(db: Session, user_id: str, context: dict):
-    from app.ai.provider import analyze_match as _analyze_match
+    from app.ai.provider import Advice
 
-    return _analyze_match(db, user_id, context)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "analyze_match",
+        "Explique a compatibilidade contextual e ambiguidades; não atribua score.",
+        context,
+        Advice,
+    )
 
 
 def generate_message(db: Session, user_id: str, context: dict):
-    from app.ai.provider import generate_message as _generate_message
+    from app.ai.provider import Advice
 
-    return _generate_message(db, user_id, context)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "generate_message",
+        "Escreva um rascunho curto para recrutador, usando somente fatos citáveis do perfil.",
+        context,
+        Advice,
+    )
 
 
 def prepare_interview(db: Session, user_id: str, context: dict):
-    from app.ai.provider import prepare_interview as _prepare_interview
+    from app.ai.provider import Advice
 
-    return _prepare_interview(db, user_id, context)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "prepare_interview",
+        "Prepare uma entrevista específica: tópicos, perguntas técnicas e comportamentais, perguntas STAR a preencher, projetos reais, gaps, perguntas ao entrevistador e checklist.",
+        context,
+        Advice,
+    )
 
 
 def career_coach(db: Session, user_id: str, context: dict):
-    from app.ai.provider import career_coach as _career_coach
+    from app.ai.provider import Advice
 
-    return _career_coach(db, user_id, context)
+    return run_ai_gateway(
+        db,
+        user_id,
+        "career_coach",
+        "Responda à pergunta usando apenas contexto disponível. Pode conduzir entrevista simulada com uma pergunta de cada vez.",
+        context,
+        Advice,
+    )

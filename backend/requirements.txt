@@ -12,7 +12,8 @@ httpx>=0.28,<1
 openai>=2,<3
 beautifulsoup4>=4.13,<5
 pyotp>=2.9,<3
-webauthn>=0.6,<1
+webauthn>=3.0,<4
+sendgrid>=6.10,<7
 pytest>=8.3,<10
 ruff>=0.11,<1
 

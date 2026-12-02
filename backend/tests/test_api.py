@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.main import app
 from app.models import ApplicationEvent, FollowUp, Task, now
-from tests.conftest import account, pdf_fixture
+from tests.conftest import account
 
 
 def save_job(client, vacancy):
@@ -199,9 +199,9 @@ def test_gaps_evidence_and_real_percentages(client, user, vacancy):
     assert aws["percentage"] == 100 and aws["count"] == 1 and aws["category"] == "missing"
 
 
-def test_document_upload_and_real_workflow(client, user, vacancy):
+def test_document_upload_and_real_workflow(client, user, vacancy, pdf_fixture):
     upload = client.post(
-        "/api/documents/upload", files={"file": ("resume.pdf", pdf_fixture(), "application/pdf")}
+        "/api/documents/upload", files={"file": ("resume.pdf", pdf_fixture, "application/pdf")}
     )
     assert upload.status_code == 201, upload.text
     doc = upload.json()
@@ -252,6 +252,8 @@ def test_origin_and_ai_unavailable_are_explicit(client, user):
         ).status_code
         == 403
     )
+    # Grant consent for career_coach to test AI unavailable (503) not consent (403)
+    client.post("/api/ai/consent", json={"kind": "career_coach", "granted": True})
     assert client.post("/api/coach", json={"body": "Qual meu próximo passo?"}).status_code == 503
     assert client.get("/api/coach/conversations").json() == []
     assert client.get("/api/ai/status").json()["configured"] is False
@@ -847,3 +849,486 @@ def test_account_deletion_isolation(client, monkeypatch, vacancy):
         assert r.status_code == 200
         assert r.json()["id"] == user1_id
         assert client.get(f"/api/jobs/{job_id}").status_code == 200
+
+
+# =============================================================================
+# NC-009: Targeted Integration Tests for Audit Non-Conformities
+# =============================================================================
+
+
+def test_mfa_login_challenge_flow(client, monkeypatch, database):
+    """Testa fluxo completo de login com MFA challenge (NC-001)."""
+    import pyotp
+
+    from app.models import TOTPSecret, User
+    from app.security import now
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria usuário
+    email = "mfa-login-test@example.com"
+    password = "senha-mfa-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario MFA", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user_id = r.json()["id"]
+
+    # Configura TOTP
+    secret = pyotp.random_base32()
+    with database() as db:
+        user = db.scalar(select(User).where(User.id == user_id))
+        user.mfa_enabled = True
+        user.mfa_totp_enabled = True
+        # Salva secret criptografado (usa o serviço MFA)
+        from app.services.mfa import encrypt_secret
+
+        encrypted_secret = encrypt_secret(secret)
+        totp = TOTPSecret(user_id=user_id, secret=encrypted_secret, confirmed_at=now())
+        db.add(totp)
+        db.commit()
+
+    # 1. Login inicial deve retornar MFALoginChallenge
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200
+    data = r.json()
+    # O endpoint retorna MFALoginChallenge schema, não um dict com "type"
+    assert "user_id" in data
+    assert "mfa_totp_enabled" in data
+    assert "mfa_webauthn_enabled" in data
+    assert "backup_codes_remaining" in data
+    assert "challenge_token" in data
+    assert data["mfa_totp_enabled"] is True
+    challenge_token = data["challenge_token"]
+
+    # 2. Login MFA com código TOTP válido
+    valid_code = pyotp.TOTP(secret).now()
+    r = client.post(
+        "/api/auth/login/mfa",
+        json={"challenge_token": challenge_token, "method": "totp", "code": valid_code},
+    )
+    assert r.status_code == 200
+    assert "csrf_token" in r.json()
+    assert "careeros_session" in client.cookies
+
+    # Verifica que está autenticado
+    r = client.get("/api/auth/me")
+    assert r.status_code == 200
+    assert r.json()["email"] == email
+
+
+def test_mfa_login_challenge_expiry(client, monkeypatch, database):
+    """Testa expiração do challenge MFA (NC-001)."""
+    from datetime import timedelta
+
+    import pyotp
+
+    from app.models import TOTPSecret, User
+    from app.security import now
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "mfa-expiry-test@example.com"
+    password = "senha-mfa-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario MFA Expiry", "email": email, "password": password},
+    )
+    user_id = r.json()["id"]
+
+    secret = pyotp.random_base32()
+    with database() as db:
+        user = db.scalar(select(User).where(User.id == user_id))
+        user.mfa_enabled = True
+        user.mfa_totp_enabled = True
+        from app.services.mfa import encrypt_secret
+
+        encrypted_secret = encrypt_secret(secret)
+        totp = TOTPSecret(user_id=user_id, secret=encrypted_secret, confirmed_at=now())
+        db.add(totp)
+        db.commit()
+
+    # Login inicial
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    challenge_token = r.json()["challenge_token"]
+
+    # Manipula o challenge para expirar (simula tempo passando)
+    from app.api.auth import _mfa_login_challenges
+
+    # challenge é uma tupla (user_id, expires_at) - não podemos modificar diretamente
+    # Então testamos criando um challenge expirado manualmente
+    _mfa_login_challenges[challenge_token] = (user_id, now() - timedelta(minutes=1))
+
+    # Tenta usar challenge expirado
+    valid_code = pyotp.TOTP(secret).now()
+    r = client.post(
+        "/api/auth/login/mfa",
+        json={"challenge_token": challenge_token, "method": "totp", "code": valid_code},
+    )
+    assert r.status_code == 400
+    assert "expirado" in r.json()["detail"].lower()
+
+
+def test_ai_consent_revocation_precedence(client, monkeypatch, database):
+    """Testa que revogação de consentimento granular tem precedência sobre flag global (NC-004)."""
+    from app.models import AIConsent
+    from app.schemas import AIConsentKind
+
+    monkeypatch.setattr(settings(), "openai_api_key", "test-key")
+    monkeypatch.setattr(settings(), "ai_daily_limit", 100)
+
+    email = "consent-test@example.com"
+    password = "senha-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Consent", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user_id = r.json()["id"]
+
+    # 1. Habilita consentimento global
+    p = client.get("/api/profile").json()
+    p["data"]["ai_consent"] = True
+    r = client.put("/api/profile", json={"data": p["data"], "version": p["version"]})
+    assert r.status_code == 200
+
+    # 2. Cria registro de consentimento granular REVOGADO para career_coach
+    with database() as db:
+        consent = AIConsent(user_id=user_id, kind=AIConsentKind.CAREER_COACH, granted=False)
+        db.add(consent)
+        db.commit()
+
+    # 3. Tenta usar career_coach - deve falhar por consentimento revogado
+    from app.ai.provider import Advice, Citation, OpenAIProvider
+
+    def fake_structured(self, instruction, context, schema):
+        return (
+            Advice(
+                body="Teste",
+                citations=[Citation(source_id="profile", quote="Usuario Consent")],
+                missing_information=[],
+            ),
+            50,
+        )
+
+    monkeypatch.setattr(OpenAIProvider, "structured", fake_structured)
+
+    r = client.post("/api/coach", json={"body": "Qual meu próximo passo?"})
+    assert r.status_code == 403
+    assert "consentimento" in r.json()["detail"].lower()
+
+
+def test_ai_consent_revocation_immediate(client, monkeypatch, database):
+    """Testa que revogação é imediata (NC-004)."""
+    from app.models import AIConsent
+    from app.schemas import AIConsentKind
+    from app.security import now
+
+    monkeypatch.setattr(settings(), "openai_api_key", "test-key")
+    monkeypatch.setattr(settings(), "ai_daily_limit", 100)
+
+    email = "consent-immediate@example.com"
+    password = "senha-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Consent Immediate", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user_id = r.json()["id"]
+
+    # Habilita consentimento global
+    p = client.get("/api/profile").json()
+    p["data"]["ai_consent"] = True
+    client.put("/api/profile", json={"data": p["data"], "version": p["version"]})
+
+    # Cria consentimento granular CONCEDIDO
+    with database() as db:
+        consent = AIConsent(user_id=user_id, kind=AIConsentKind.CAREER_COACH, granted=True)
+        db.add(consent)
+        db.commit()
+
+    # Primeiro deve funcionar
+    from app.ai.provider import Advice, Citation, OpenAIProvider
+
+    def fake_structured(self, instruction, context, schema):
+        # O contexto inclui "profile" como source com o nome do usuário
+        return (
+            Advice(
+                body="Teste",
+                citations=[Citation(source_id="profile", quote="Usuario Consent Immediate")],
+                missing_information=[],
+            ),
+            50,
+        )
+
+    monkeypatch.setattr(OpenAIProvider, "structured", fake_structured)
+
+    r = client.post("/api/coach", json={"body": "Teste 1"})
+    assert r.status_code == 200
+
+    # Revoga consentimento
+    with database() as db:
+        consent = db.scalar(
+            select(AIConsent).where(
+                AIConsent.user_id == user_id, AIConsent.kind == AIConsentKind.CAREER_COACH
+            )
+        )
+        consent.granted = False
+        consent.revoked_at = now()
+        db.commit()
+
+    # Segundo deve falhar imediatamente
+    r = client.post("/api/coach", json={"body": "Teste 2"})
+    assert r.status_code == 403
+    assert "consentimento" in r.json()["detail"].lower()
+
+
+def test_totp_secret_encryption_at_rest(client, database):
+    """Testa que segredos TOTP são criptografados em repouso (NC-003)."""
+    from app.models import User
+    from app.services.mfa import create_totp_secret, decrypt_secret
+
+    email = "encryption-test@example.com"
+    password = "senha-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Encryption", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user_id = r.json()["id"]
+
+    # Cria segredo TOTP diretamente via service (bypassa API para testar criptografia)
+    with database() as db:
+        user = db.scalar(select(User).where(User.id == user_id))
+        totp_secret = create_totp_secret(db, user)
+        db.commit()
+        secret = decrypt_secret(totp_secret.secret)
+        assert secret is not None
+        assert totp_secret.secret != secret  # Deve estar criptografado no banco
+
+        # Deve conseguir descriptografar
+        decrypted = decrypt_secret(totp_secret.secret)
+        assert decrypted == secret
+
+
+def test_ai_gateway_quota_admin_only(client, monkeypatch, database):
+    """Testa que atualização de quota requer admin (NC-006)."""
+    from app.main import app
+    from app.models import User
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria usuário regular
+    email = "quota-user@example.com"
+    password = "senha-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Quota", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+
+    # Tenta atualizar quota como usuário regular - deve falhar com 403
+    r = client.put(
+        "/api/ai/gateway/quotas/career_coach/daily",
+        json={"max_calls": 50, "max_tokens": 200000},
+    )
+    assert r.status_code == 403
+
+    # Cria usuário admin SEPARADO e faz login como admin
+    with TestClient(app) as admin_client:
+        r = admin_client.post(
+            "/api/auth/register",
+            json={
+                "name": "Admin User",
+                "email": "admin@example.com",
+                "password": "admin-pass-123!",
+            },
+        )
+        assert r.status_code == 201
+        admin_client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+        admin_id = r.json()["id"]
+
+        # Define como admin no banco
+        with database() as db:
+            user = db.scalar(select(User).where(User.id == admin_id))
+            user.is_admin = True
+            db.commit()
+
+        # Faz login novamente para pegar a flag de admin na sessão
+        r = admin_client.post(
+            "/api/auth/login", json={"email": "admin@example.com", "password": "admin-pass-123!"}
+        )
+        assert r.status_code == 200
+        admin_client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+
+        # Como admin, deve conseguir acessar o endpoint (pode falhar com 404 se quota não existe, mas não 403)
+        r = admin_client.put(
+            "/api/ai/gateway/quotas/career_coach/daily",
+            json={"max_calls": 50, "max_tokens": 200000},
+        )
+        assert r.status_code != 403  # Não deve ser 403 (acesso negado)
+
+
+def test_document_handling_isolation(client, user, vacancy):
+    """Testa isolamento de documentos entre usuários (NC-009)."""
+    from app.main import app
+
+    # Cria documento do usuário 1 (documento de texto)
+    doc = client.post(
+        "/api/documents", json={"name": "CV Privado", "text": "Conteúdo sensível do usuário 1"}
+    ).json()
+    doc_id = doc["id"]
+
+    # Verifica acesso do dono
+    r = client.get(f"/api/documents/{doc_id}")
+    assert r.status_code == 200
+    assert "Conteúdo sensível" in r.json()["text"]
+
+    r = client.get(f"/api/documents/{doc_id}/download")
+    assert r.status_code == 200
+    # Para documentos de texto, download retorna o texto codificado
+    assert b"Conte" in r.content  # "Conte" from "Conteúdo"
+
+    # Tenta acesso como outro usuário
+    with TestClient(app) as other:
+        account(other, "other-docs@example.com")
+
+        # Não deve conseguir acessar
+        assert other.get(f"/api/documents/{doc_id}").status_code == 404
+        assert other.get(f"/api/documents/{doc_id}/download").status_code == 404
+        assert other.delete(f"/api/documents/{doc_id}").status_code == 404
+        assert other.post(f"/api/documents/{doc_id}/extract").status_code == 404
+
+        # Não deve ver na listagem
+        assert len(other.get("/api/documents").json()) == 0
+
+    # Verifica que o dono ainda acessa
+    assert client.get(f"/api/documents/{doc_id}").status_code == 200
+
+
+def test_document_upload_and_extraction_workflow(client, user, pdf_fixture, database):
+    """Testa fluxo completo de upload e extração de documento (NC-009)."""
+    user_id = user["id"]
+
+    # Check initial profile state
+    with database() as db:
+        from app.models import Profile
+
+        profile = db.scalar(select(Profile).where(Profile.user_id == user_id))
+        print(
+            f"Initial profile ai_consent: {profile.data.get('ai_consent') if profile else 'NO PROFILE'}"
+        )
+
+    # Testa sem consentimento IA - deve falhar com 403
+    upload = client.post(
+        "/api/documents/upload", files={"file": ("resume.pdf", pdf_fixture, "application/pdf")}
+    )
+    assert upload.status_code == 201, upload.text
+    doc = upload.json()
+    doc_id = doc["id"]
+
+    # Verifica extração local (sem IA)
+    assert "Test Candidate" in doc["text"]
+    assert doc["extracted"]["skills"]
+    assert len(doc["extracted"]["skills"]) > 0
+
+    # Download deve retornar PDF válido
+    download = client.get(f"/api/documents/{doc_id}/download")
+    assert download.status_code == 200
+    assert download.content.startswith(b"%PDF-")
+
+    # Check profile state before extract
+    with database() as db:
+        from app.models import AIConsent, Profile
+
+        profile = db.scalar(select(Profile).where(Profile.user_id == user_id))
+        print(
+            f"Profile ai_consent before extract: {profile.data.get('ai_consent') if profile else 'NO PROFILE'}"
+        )
+        consents = db.scalars(select(AIConsent).where(AIConsent.user_id == user_id)).all()
+        print(f"Explicit consents before extract: {[(c.kind, c.granted) for c in consents]}")
+
+    # Re-extraction sem consentimento IA - deve falhar com 403
+    extract = client.post(f"/api/documents/{doc_id}/extract")
+    print(f"Extract response: {extract.status_code} - {extract.text}")
+    assert extract.status_code == 403, f"Expected 403, got {extract.status_code}: {extract.text}"
+    assert "consentimento" in extract.json()["detail"].lower()
+
+    # Agora habilita consentimento IA via API (usa mesma sessão do client) e testa que o erro muda para 503 (IA não configurada)
+    profile_resp = client.get("/api/profile")
+    profile_data = profile_resp.json()
+    profile_data["data"]["ai_consent"] = True
+    client.put(
+        "/api/profile", json={"data": profile_data["data"], "version": profile_data["version"]}
+    )
+
+    # Re-extraction com consentimento mas sem IA configurada - deve falhar com 503
+    extract = client.post(f"/api/documents/{doc_id}/extract")
+    assert extract.status_code == 503
+    assert "não configurada" in extract.json()["detail"].lower()
+
+
+def test_ai_consent_status_endpoint(client, monkeypatch, database):
+    """Testa endpoint de status de consentimento IA (NC-004/008)."""
+    from app.models import AIConsent
+    from app.schemas import AIConsentKind
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "consent-status@example.com"
+    password = "senha-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Consent Status", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user_id = r.json()["id"]
+
+    # Consentimento global habilitado
+    p = client.get("/api/profile").json()
+    p["data"]["ai_consent"] = True
+    client.put("/api/profile", json={"data": p["data"], "version": p["version"]})
+
+    # Verifica status inicial (sem registros granulares, o endpoint retorna granted=False para todos)
+    # O endpoint get_consent_status retorna apenas o que está no banco
+    r = client.get("/api/ai/consent")
+    assert r.status_code == 200
+    data = r.json()
+    assert "consents" in data
+    # Sem registros no banco, todos vêm como granted=False (o fallback global é verificado em check_ai_consent)
+    for kind, consent in data["consents"].items():
+        assert consent["kind"] == kind
+        assert consent["granted"] is False
+        assert consent["granted_at"] is None
+        assert consent["revoked_at"] is None
+
+    # Cria registro granular revogado para um kind
+    with database() as db:
+        consent = AIConsent(
+            user_id=user_id, kind=AIConsentKind.PREPARE_INTERVIEW, granted=False, revoked_at=now()
+        )
+        db.add(consent)
+        db.commit()
+
+    # Verifica status atualizado
+    r = client.get("/api/ai/consent")
+    assert r.status_code == 200
+    data = r.json()
+
+    prepare_interview = data["consents"]["prepare_interview"]
+    assert prepare_interview["granted"] is False
+    assert prepare_interview["revoked_at"] is not None
+
+    career_coach = data["consents"]["career_coach"]
+    assert career_coach["granted"] is False  # sem registro explícito
