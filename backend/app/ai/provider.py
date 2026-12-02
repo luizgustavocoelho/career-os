@@ -65,11 +65,11 @@ def run_ai(db, user_id, kind, instruction, context, schema: type[T]) -> T:
             503,
             "IA não configurada. Defina OPENAI_API_KEY no arquivo .env da raiz e reinicie a API.",
         )
-    profile = db.scalar(select(Profile).where(Profile.user_id == user_id))
-    if not profile or not profile.data.get("ai_consent"):
-        raise HTTPException(
-            403, "Autorize o envio do contexto profissional ao provedor em Career DNA."
-        )
+    # Check granular AI consent
+    from app.api.ai_consent import check_ai_consent
+
+    if not check_ai_consent(db, user_id, kind):
+        raise HTTPException(403, f"Consentimento não concedido para a operação de IA: {kind}.")
     packed = json.dumps(
         [kind, instruction, context, cfg.ai_model, PROMPT_VERSION],
         sort_keys=True,

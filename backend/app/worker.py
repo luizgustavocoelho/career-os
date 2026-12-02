@@ -21,6 +21,7 @@ from app.models import (
     now,
 )
 from app.services.career import analyze, save_job
+from app.services.retention import process_retention_task, schedule_retention
 from app.services.scheduling import schedule_due
 
 log = logging.getLogger("careeros.worker")
@@ -115,6 +116,7 @@ def run_once():
             text("SELECT pg_try_advisory_xact_lock(1667330659)")
         ):
             schedule_due(db)
+            schedule_retention(db)
         db.commit()
         task = db.scalar(
             select(Task)
@@ -166,6 +168,11 @@ def run_once():
                     result["processed"] += 1
                     task.lease_until = now() + timedelta(minutes=10)
                     db.commit()
+            elif task.kind == "retention":
+                # System task - no user required
+                result = process_retention_task(db, task)
+                task.lease_until = now() + timedelta(minutes=10)
+                db.commit()
             elif task.kind in {"sync", "search"}:
                 search = None
                 source = None

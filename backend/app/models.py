@@ -118,6 +118,54 @@ class CareerGap(Owned, Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class CareerPlan(Owned, Base):
+    __tablename__ = "career_plans"
+    goal_id: Mapped[str] = mapped_column(
+        ForeignKey("career_goals.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    description: Mapped[str] = mapped_column(Text, default="")
+    horizon_weeks: Mapped[int] = mapped_column(Integer, default=12)
+    hours_per_week: Mapped[int] = mapped_column(Integer, default=10)
+    budget: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(
+        String(30), default="draft"
+    )  # draft, active, paused, completed
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (UniqueConstraint("goal_id", name="uq_plan_per_goal"),)
+
+
+class CareerPlanMilestone(Owned, Base):
+    __tablename__ = "career_plan_milestones"
+    plan_id: Mapped[str] = mapped_column(
+        ForeignKey("career_plans.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    description: Mapped[str] = mapped_column(Text, default="")
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    # Dependencies
+    depends_on: Mapped[list] = mapped_column(JSON, default=list)  # list of milestone IDs
+    # Timing
+    estimated_weeks: Mapped[int] = mapped_column(Integer, default=1)
+    start_week: Mapped[int | None] = mapped_column(Integer)  # relative to plan start
+    target_date: Mapped[datetime | None] = mapped_column(DateTime)
+    # Completion criteria
+    completion_criteria: Mapped[str] = mapped_column(Text, default="")
+    # Resources
+    resources: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # [{title, url, type, checked_at, access_type}]
+    # Status
+    status: Mapped[str] = mapped_column(
+        String(30), default="pending"
+    )  # pending, in_progress, completed, skipped
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    evidence_id: Mapped[str | None] = mapped_column(String(36))  # link to evidence when completed
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class ProfileSkill(Owned, Base):
     __tablename__ = "profile_skills"
     __table_args__ = (UniqueConstraint("user_id", "normalized"),)
@@ -288,6 +336,83 @@ class Interview(Owned, Base):
     feedback: Mapped[str] = mapped_column(Text, default="")
     preparation: Mapped[dict | None] = mapped_column(JSON)
     checklist: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class InterviewSimulation(Owned, Base):
+    __tablename__ = "interview_simulations"
+    job_id: Mapped[str | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    target_role: Mapped[str] = mapped_column(String(160))
+    target_seniority: Mapped[str] = mapped_column(String(40))
+    target_work_model: Mapped[str] = mapped_column(String(40))
+    interview_type: Mapped[str] = mapped_column(
+        String(40)
+    )  # behavioral, technical, situational, mixed
+    language: Mapped[str] = mapped_column(String(10), default="pt-BR")
+    max_questions: Mapped[int] = mapped_column(Integer, default=5)
+    status: Mapped[str] = mapped_column(
+        String(30), default="created", index=True
+    )  # created, in_progress, completed, cancelled
+    current_question_index: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)  # rubric_version, etc.
+
+
+class InterviewQuestion(Owned, Base):
+    __tablename__ = "interview_questions"
+    simulation_id: Mapped[str] = mapped_column(
+        ForeignKey("interview_simulations.id", ondelete="CASCADE"), index=True
+    )
+    index: Mapped[int] = mapped_column(Integer)
+    question_type: Mapped[str] = mapped_column(String(40))  # behavioral, technical, situational
+    question_text: Mapped[str] = mapped_column(Text)
+    expected_topics: Mapped[list] = mapped_column(JSON, default=list)
+    difficulty: Mapped[str] = mapped_column(String(20), default="medium")
+
+
+class InterviewResponse(Owned, Base):
+    __tablename__ = "interview_responses"
+    simulation_id: Mapped[str] = mapped_column(
+        ForeignKey("interview_simulations.id", ondelete="CASCADE"), index=True
+    )
+    question_id: Mapped[str] = mapped_column(
+        ForeignKey("interview_questions.id", ondelete="CASCADE"), index=True
+    )
+    question_index: Mapped[int] = mapped_column(Integer)
+    response_text: Mapped[str] = mapped_column(Text)
+    responded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class InterviewFeedback(Owned, Base):
+    __tablename__ = "interview_feedback"
+    simulation_id: Mapped[str] = mapped_column(
+        ForeignKey("interview_simulations.id", ondelete="CASCADE"), index=True, unique=True
+    )
+    # Rubric dimensions (0-4 scale)
+    relevance_score: Mapped[int] = mapped_column(Integer)  # 0-4: Pertinência à pergunta
+    structure_score: Mapped[int] = mapped_column(Integer)  # 0-4: Estrutura / clareza
+    evidence_score: Mapped[int] = mapped_column(Integer)  # 0-4: Evidências e exemplos
+    depth_score: Mapped[int] = mapped_column(Integer)  # 0-4: Profundidade técnica/situacional
+    # Weighted overall score (0-100)
+    overall_score: Mapped[int | None] = mapped_column(Integer)
+    # Detailed feedback per dimension
+    relevance_justification: Mapped[str] = mapped_column(Text)
+    structure_justification: Mapped[str] = mapped_column(Text)
+    evidence_justification: Mapped[str] = mapped_column(Text)
+    depth_justification: Mapped[str] = mapped_column(Text)
+    # Citations (literal excerpts from responses)
+    citations: Mapped[dict] = mapped_column(JSON, default=dict)  # {dimension: [excerpts]}
+    # Improvement plan
+    improvement_plan: Mapped[list] = mapped_column(JSON, default=list)  # list of action items
+    # Metadata
+    rubric_version: Mapped[str] = mapped_column(String(30), default="v1.0")
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    model_used: Mapped[str] = mapped_column(String(80))
+    prompt_version: Mapped[str] = mapped_column(String(30))
+    ai_usage_id: Mapped[str | None] = mapped_column(ForeignKey("ai_usage.id", ondelete="SET NULL"))
 
 
 class AIConversation(Owned, Base):

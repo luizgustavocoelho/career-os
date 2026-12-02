@@ -397,9 +397,8 @@ def test_password_reset_flow(client, monkeypatch, database):
     client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
 
     # Limpa log anterior para evitar tokens de execuções passadas
-    from pathlib import Path
 
-    log_dir = Path("data/email_logs")
+    log_dir = settings().data_dir / "email_logs"
     log_file = log_dir / f"reset_{email.replace('@', '_at_')}.log"
     if log_file.exists():
         log_file.unlink()
@@ -552,9 +551,8 @@ def test_email_verification_flow(client, monkeypatch, database):
     assert r.json()["email_verified"] is False
 
     # Limpa log anterior para evitar tokens de execuções passadas
-    from pathlib import Path
 
-    log_dir = Path("data/email_logs")
+    log_dir = settings().data_dir / "email_logs"
     log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
     if log_file.exists():
         log_file.unlink()
@@ -658,9 +656,8 @@ def test_email_verification_already_verified(client, monkeypatch):
     client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
 
     # Limpa log anterior
-    from pathlib import Path
 
-    log_dir = Path("data/email_logs")
+    log_dir = settings().data_dir / "email_logs"
     log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
     if log_file.exists():
         log_file.unlink()

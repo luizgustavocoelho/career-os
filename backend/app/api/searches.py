@@ -8,11 +8,11 @@ from app.config import settings
 from app.db import get_db
 from app.models import SavedJobSearch, now
 from app.schemas import SearchInput
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.scheduling import enqueue
 
-router = APIRouter(tags=["searches"])
+router = APIRouter(tags=["searches"], dependencies=[Depends(api_rate_limit)])
 
 
 @router.get("/providers")

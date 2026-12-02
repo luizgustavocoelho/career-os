@@ -24,11 +24,11 @@ from app.models import (
     Task,
 )
 from app.schemas import ArchiveInput, JobData, ParseInput, SourceInput, UrlInput
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.career import ai_context, analyze, latest_analysis, save_job
 
-router = APIRouter(tags=["jobs"])
+router = APIRouter(tags=["jobs"], dependencies=[Depends(api_rate_limit)])
 
 
 @router.post("/jobs/parse")

@@ -21,12 +21,12 @@ from app.models import (
     now,
 )
 from app.schemas import CoachInput, TitleInput, VisitInput
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.analytics import gaps, overview, refresh_notifications, usage_summary
 from app.services.career import ai_context
 
-router = APIRouter(tags=["insights"])
+router = APIRouter(tags=["insights"], dependencies=[Depends(api_rate_limit)])
 
 
 @router.get("/export")

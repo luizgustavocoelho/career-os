@@ -9,10 +9,10 @@ from app.db import get_db
 from app.domain.parsers import local_resume, pdf_text
 from app.models import Application, Document, Job
 from app.schemas import DocumentInput
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 
-router = APIRouter(prefix="/documents", tags=["documents"])
+router = APIRouter(prefix="/documents", tags=["documents"], dependencies=[Depends(api_rate_limit)])
 
 
 @router.get("")

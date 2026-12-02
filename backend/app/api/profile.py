@@ -7,11 +7,11 @@ from app.domain.skills import normalize
 from app.integrations.jobs import github_project
 from app.models import Evidence, Job, Profile, ProfileSkill, Task
 from app.schemas import EvidenceInput, ProfileUpdate, SkillInput, UrlInput
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.career import get_profile, skill_list
 
-router = APIRouter(tags=["profile"])
+router = APIRouter(tags=["profile"], dependencies=[Depends(api_rate_limit)])
 
 
 def invalidate(db, user_id):

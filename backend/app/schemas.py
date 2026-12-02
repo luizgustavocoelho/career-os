@@ -189,6 +189,105 @@ class InterviewUpdate(Schema):
     checklist: list[str] = Field(default_factory=list, max_length=30)
 
 
+class InterviewSimulationInput(Schema):
+    job_id: str | None = Field(default=None, max_length=100)
+    title: str = Field(min_length=1, max_length=240)
+    target_role: str = Field(min_length=1, max_length=160)
+    target_seniority: Literal["intern", "junior", "mid", "senior", "lead", "unknown"] = "unknown"
+    target_work_model: Literal["remote", "hybrid", "onsite", "unknown"] = "unknown"
+    interview_type: Literal["behavioral", "technical", "situational", "mixed"] = "mixed"
+    language: str = Field(default="pt-BR", max_length=10)
+    max_questions: int = Field(default=5, ge=1, le=15)
+
+
+class InterviewSimulationUpdate(Schema):
+    status: Literal["created", "in_progress", "completed", "cancelled"] | None = None
+
+
+class InterviewQuestionResponse(Schema):
+    id: str
+    simulation_id: str
+    index: int
+    question_type: str
+    question_text: str
+    expected_topics: list[str]
+    difficulty: str
+
+
+class InterviewResponseInput(Schema):
+    response_text: str = Field(min_length=1, max_length=12000)
+
+
+class InterviewResponseResponse(Schema):
+    id: str
+    simulation_id: str
+    question_id: str
+    question_index: int
+    response_text: str
+    responded_at: str
+
+
+class InterviewFeedbackDimension(Schema):
+    score: int = Field(ge=0, le=4)
+    justification: str
+    citations: list[str] = Field(default_factory=list)
+
+
+class InterviewFeedbackResponse(Schema):
+    id: str
+    simulation_id: str
+    relevance: InterviewFeedbackDimension
+    structure: InterviewFeedbackDimension
+    evidence: InterviewFeedbackDimension
+    depth: InterviewFeedbackDimension
+    overall_score: int | None
+    improvement_plan: list[str]
+    rubric_version: str
+    generated_at: str
+    model_used: str
+    prompt_version: str
+
+
+class InterviewSimulationResponse(Schema):
+    id: str
+    job_id: str | None
+    title: str
+    target_role: str
+    target_seniority: str
+    target_work_model: str
+    interview_type: str
+    language: str
+    max_questions: int
+    status: str
+    current_question_index: int
+    started_at: str | None
+    completed_at: str | None
+    settings: dict
+    created_at: str
+    questions: list[InterviewQuestionResponse] = Field(default_factory=list)
+    responses: list[InterviewResponseResponse] = Field(default_factory=list)
+    feedback: InterviewFeedbackResponse | None = None
+
+
+class InterviewSimulationList(Schema):
+    simulations: list[InterviewSimulationResponse]
+
+
+class InterviewSimulationStart(Schema):
+    """Response when starting a simulation - returns first question."""
+
+    simulation: InterviewSimulationResponse
+    current_question: InterviewQuestionResponse | None
+
+
+class InterviewSimulationRespond(Schema):
+    """Response after submitting a response - returns next question or completion."""
+
+    simulation: InterviewSimulationResponse
+    current_question: InterviewQuestionResponse | None
+    is_complete: bool
+
+
 class MessageInput(Schema):
     kind: Literal[
         "first_contact",
@@ -313,6 +412,94 @@ class CareerGapResponse(Schema):
     error_message: str | None
     version: int
     created_at: str
+
+
+class CareerPlanResource(Schema):
+    title: str = Field(min_length=1, max_length=240)
+    url: str = Field(min_length=8, max_length=2000)
+    type: Literal["course", "book", "article", "video", "certification", "tool", "other"] = "course"
+    access_type: Literal["free", "freemium", "paid", "subscription"] = "free"
+    checked_at: datetime | None = None
+
+
+class CareerPlanMilestoneInput(Schema):
+    title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=4000)
+    order: int = Field(default=0, ge=0)
+    depends_on: list[str] = Field(default_factory=list)
+    estimated_weeks: int = Field(default=1, ge=1, le=52)
+    start_week: int | None = Field(default=None, ge=0)
+    target_date: datetime | None = None
+    completion_criteria: str = Field(default="", max_length=2000)
+    resources: list[CareerPlanResource] = Field(default_factory=list)
+
+
+class CareerPlanMilestoneUpdate(Schema):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=4000)
+    order: int | None = Field(default=None, ge=0)
+    depends_on: list[str] | None = None
+    estimated_weeks: int | None = Field(default=None, ge=1, le=52)
+    start_week: int | None = Field(default=None, ge=0)
+    target_date: datetime | None = None
+    completion_criteria: str | None = Field(default=None, max_length=2000)
+    resources: list[CareerPlanResource] | None = None
+    status: Literal["pending", "in_progress", "completed", "skipped"] | None = None
+    version: int = Field(ge=1)
+
+
+class CareerPlanMilestoneResponse(Schema):
+    id: str
+    plan_id: str
+    title: str
+    description: str
+    order: int
+    depends_on: list[str]
+    estimated_weeks: int
+    start_week: int | None
+    target_date: str | None
+    completion_criteria: str
+    resources: list[CareerPlanResource]
+    status: str
+    completed_at: str | None
+    evidence_id: str | None
+    version: int
+    created_at: str
+
+
+class CareerPlanInput(Schema):
+    goal_id: str
+    title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=4000)
+    horizon_weeks: int = Field(default=12, ge=1, le=104)
+    hours_per_week: int = Field(default=10, ge=1, le=60)
+    budget: float | None = Field(default=None, ge=0)
+
+
+class CareerPlanUpdate(Schema):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=4000)
+    horizon_weeks: int | None = Field(default=None, ge=1, le=104)
+    hours_per_week: int | None = Field(default=None, ge=1, le=60)
+    budget: float | None = Field(default=None, ge=0)
+    status: Literal["draft", "active", "paused", "completed"] | None = None
+    version: int = Field(ge=1)
+
+
+class CareerPlanResponse(Schema):
+    id: str
+    goal_id: str
+    title: str
+    description: str
+    horizon_weeks: int
+    hours_per_week: int
+    budget: float | None
+    status: str
+    started_at: str | None
+    completed_at: str | None
+    version: int
+    created_at: str
+    milestones: list[CareerPlanMilestoneResponse]
 
 
 class SourceInput(Schema):

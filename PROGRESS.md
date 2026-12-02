@@ -167,10 +167,46 @@
 
 ---
 
+### EP-09 Interview Simulator (M05) ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - Added InterviewSimulation, InterviewQuestion, InterviewResponse, InterviewFeedback models
+  - `backend/migrations/versions/ff65e5de384b_add_interview_simulation_models.py` - Migration
+  - `backend/app/schemas.py` - Added InterviewSimulationInput, InterviewSimulationUpdate, InterviewSimulationResponse, InterviewQuestionResponse, InterviewResponseInput, InterviewResponseResponse, InterviewFeedbackDimension, InterviewFeedbackResponse, InterviewSimulationList, InterviewSimulationStart, InterviewSimulationRespond schemas
+  - `backend/app/api/interview_simulation.py` - New API endpoints for simulation CRUD, start, respond, finish
+  - `backend/app/main.py` - Registered interview_simulation router
+- **Endpoints**:
+  - `POST /api/interview-simulations` - Create simulation
+  - `GET /api/interview-simulations` - List simulations (filterable by status)
+  - `GET /api/interview-simulations/{id}` - Get simulation with transcript and feedback
+  - `PATCH /api/interview-simulations/{id}` - Update simulation (cancel)
+  - `DELETE /api/interview-simulations/{id}` - Delete simulation
+  - `POST /api/interview-simulations/{id}/start` - Start simulation (generates questions via AI)
+  - `POST /api/interview-simulations/{id}/respond` - Submit response to current question
+  - `POST /api/interview-simulations/{id}/finish` - Complete simulation and generate rubric-based feedback
+- **Features**:
+  - Text-based simulation (voice/video deferred per FR-501)
+  - Question types: behavioral, technical, situational, mixed
+  - AI-generated questions using career_coach/prepare_interview with context (job, profile, match analysis)
+  - Fallback rule-based questions when AI unavailable
+  - Session management with question-by-question flow
+  - Rubric-based feedback with 4 dimensions (0-4 scale):
+    - Pertinência à pergunta (30%)
+    - Estrutura / clareza (25%)
+    - Evidências e exemplos (25%)
+    - Profundidade técnica/situacional (20%)
+  - Weighted overall score (0-100)
+  - Justifications with literal citations from responses
+  - Improvement plan with 3-5 actionable items
+  - Rubric versioning for reproducibility
+  - Granular AI consent (prepare_interview for questions, career_coach for feedback)
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, granular AI consent, no PII in logs, 404 for other users' data
+
+---
+
 ## Next Actions
-1. EP-07 Career Plan (timeline with milestones) - M04
-2. EP-09 Interview Simulator (text-based with rubric) - M05
-3. EP-10 ATS/Human Resumes (two export modes) - M07
-4. EP-05 Market Intelligence (real job sources) - M02
-5. EP-08 AI Gateway (cost control, consent, eval)
-6. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. EP-10 ATS/Human Resumes (two export modes) - M07
+2. EP-05 Market Intelligence (real job sources) - M02
+3. EP-08 AI Gateway (cost control, consent, eval)
+4. EP-11 UX/Accessibility (mobile, keyboard, no color-only)

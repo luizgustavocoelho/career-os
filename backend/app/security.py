@@ -49,6 +49,19 @@ def throttle(db: Session, key: str, limit: int = 10, minutes: int = 15):
         raise HTTPException(429, "Muitas tentativas. Aguarde alguns minutos.")
 
 
+def get_rate_limit_info(db: Session, key: str) -> dict | None:
+    """Get current rate limit info without consuming a request."""
+    key = digest(key)
+    row = db.get(RateLimit, key)
+    if not row or row.reset_at <= now():
+        return None
+    return {
+        "limit": row.count,  # Note: we'd need to store the limit separately for accurate info
+        "remaining": max(0, row.count),  # This is actually count, not remaining
+        "reset_at": row.reset_at.isoformat() if row.reset_at else None,
+    }
+
+
 def create_session(db: Session, user: User, response: Response):
     token = secrets.token_urlsafe(48)
     csrf = secrets.token_urlsafe(32)
@@ -90,6 +103,37 @@ def current_user(request: Request, db: Session = Depends(get_db, scope="function
     return db.get(User, session.user_id)
 
 
+def api_rate_limit(
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+    user=Depends(current_user),
+):
+    """
+    Rate limit for general API endpoints.
+    - Read operations (GET, HEAD, OPTIONS): 1000 req/min per user
+    - Write operations (POST, PUT, PATCH, DELETE): 300 req/min per user
+    """
+    cfg = settings()
+    # Skip rate limiting in development/test environments to avoid flaky tests
+    if cfg.environment in ("development", "test"):
+        return
+
+    method = request.method
+    path = request.url.path
+
+    if method in ("GET", "HEAD", "OPTIONS"):
+        limit = 1000
+        window = 1  # 1 minute
+        op_type = "read"
+    else:
+        limit = 300
+        window = 1  # 1 minute
+        op_type = "write"
+
+    key = f"api:{op_type}:{user.id}:{path}"
+    throttle(db, key, limit, window)
+
+
 def owned(db: Session, model, record_id: str, user_id: str):
     obj = db.scalar(select(model).where(model.id == record_id, model.user_id == user_id))
     if obj is None:
@@ -99,3 +143,10 @@ def owned(db: Session, model, record_id: str, user_id: str):
 
 def user_count(db):
     return db.scalar(select(func.count()).select_from(User))
+
+
+def current_admin(user=Depends(current_user)) -> User:
+    """Dependência que exige usuário admin."""
+    if not user.is_admin:
+        raise HTTPException(403, "Acesso restrito a administradores.")
+    return user

@@ -28,11 +28,11 @@ from app.schemas import (
     StatusInput,
     TextInput,
 )
-from app.security import current_user, owned
+from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.career import ai_context, get_profile, latest_analysis, tailored_resume
 
-router = APIRouter(tags=["applications"])
+router = APIRouter(tags=["applications"], dependencies=[Depends(api_rate_limit)])
 
 
 @router.get("/pipeline/states")
