@@ -40,6 +40,7 @@ class User(Record, Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(160))
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class SessionToken(Owned, Base):
@@ -318,6 +319,13 @@ class Notification(Owned, Base):
 
 class PasswordResetToken(Owned, Base):
     __tablename__ = "password_reset_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmailVerificationToken(Owned, Base):
+    __tablename__ = "email_verification_tokens"
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     used: Mapped[bool] = mapped_column(Boolean, default=False)

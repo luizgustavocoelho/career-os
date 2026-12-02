@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
@@ -529,3 +530,323 @@ def test_password_reset_rate_limits(client, monkeypatch):
         # A 6ª requisição do mesmo IP deve falhar
         r = other.post("/api/auth/password/reset-request", json={"email": "outro1@example.com"})
         assert r.status_code == 429
+
+
+def test_email_verification_flow(client, monkeypatch, database):
+    """Testa fluxo completo de verificação de e-mail."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria usuário
+    email = "verify-test@example.com"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Verify", "email": email, "password": "senha-123!"},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+
+    # Verifica status inicial (não verificado)
+    r = client.get("/api/auth/verification/status")
+    assert r.status_code == 200
+    assert r.json()["email_verified"] is False
+
+    # Limpa log anterior para evitar tokens de execuções passadas
+    from pathlib import Path
+
+    log_dir = Path("data/email_logs")
+    log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
+    if log_file.exists():
+        log_file.unlink()
+
+    # Solicita verificação - não enumera e-mail
+    r = client.post("/api/auth/verification/send", json={"email": "nao-existe@example.com"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Solicita verificação para e-mail real
+    r = client.post("/api/auth/verification/send", json={"email": email})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Extrai o token do log
+    log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
+    assert log_file.exists()
+    log_content = log_file.read_text(encoding="utf-8")
+    assert "Verifique seu e-mail" in log_content
+    assert "token=" in log_content
+
+    import re
+
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # Confirma verificação com token válido
+    r = client.post(
+        "/api/auth/verification/confirm",
+        json={"token": token},
+    )
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["email_verified"] is True
+
+    # Verifica status final (verificado)
+    r = client.get("/api/auth/verification/status")
+    assert r.status_code == 200
+    assert r.json()["email_verified"] is True
+
+    # Verifica que token usado não funciona mais
+    r = client.post(
+        "/api/auth/verification/confirm",
+        json={"token": token},
+    )
+    assert r.status_code == 400
+
+
+def test_email_verification_token_expiry(client, monkeypatch, database):
+    """Testa expiração de token de verificação."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models import EmailVerificationToken, User
+    from app.security import now
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "verify-expiry@example.com"
+    client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Expiry", "email": email, "password": "senha-123!"},
+    )
+
+    # Cria token expirado diretamente no banco
+    with database() as db:
+        from app.security import digest
+
+        user = db.scalar(select(User).where(User.email == email))
+        expired_token = EmailVerificationToken(
+            user_id=user.id,
+            token_hash=digest("expired-token"),
+            expires_at=now() - timedelta(hours=2),
+        )
+        db.add(expired_token)
+        db.commit()
+
+    # Tenta usar token expirado
+    r = client.post(
+        "/api/auth/verification/confirm",
+        json={"token": "expired-token"},
+    )
+    assert r.status_code == 400
+    assert "expirado" in r.json()["detail"].lower()
+
+
+def test_email_verification_already_verified(client, monkeypatch):
+    """Testa que não reenvia verificação se já verificado."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "verify-already@example.com"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Already", "email": email, "password": "senha-123!"},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+
+    # Limpa log anterior
+    from pathlib import Path
+
+    log_dir = Path("data/email_logs")
+    log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
+    if log_file.exists():
+        log_file.unlink()
+
+    # Primeiro solicita verificação
+    r = client.post("/api/auth/verification/send", json={"email": email})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Extrai token e confirma
+    log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
+    log_content = log_file.read_text(encoding="utf-8")
+
+    import re
+
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    token = token_match.group(1)
+
+    r = client.post("/api/auth/verification/confirm", json={"token": token})
+    assert r.status_code == 200
+    assert r.json()["email_verified"] is True
+
+    # Tenta solicitar novamente - deve retornar already_verified
+    r = client.post("/api/auth/verification/send", json={"email": email})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["already_verified"] is True
+
+
+def test_email_verification_rate_limits(client, monkeypatch):
+    """Testa rate limits nos endpoints de verificação."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "verify-ratelimit@example.com"
+    client.post(
+        "/api/auth/register",
+        json={"name": "Usuario RL", "email": email, "password": "senha-123!"},
+    )
+
+    # Limite por e-mail: 3 requisições
+    for i in range(3):
+        r = client.post("/api/auth/verification/send", json={"email": email})
+        assert r.status_code == 200
+
+    r = client.post("/api/auth/verification/send", json={"email": email})
+    assert r.status_code == 429
+
+    # Limite por IP: 5 requisições (testa com e-mail diferente para não atingir limite de e-mail)
+    # Nota: o primeiro cliente já fez 4 requisições (3 sucesso + 1 rate limited), então só 1 mais deve passar
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as other:
+        # O limite por IP é 5; o primeiro cliente fez 4, então só 1 mais deve passar
+        r = other.post("/api/auth/verification/send", json={"email": "verify-outro0@example.com"})
+        assert r.status_code == 200
+        # A 6ª requisição do mesmo IP deve falhar
+        r = other.post("/api/auth/verification/send", json={"email": "verify-outro1@example.com"})
+        assert r.status_code == 429
+
+
+def test_account_deletion_flow(client, monkeypatch, database):
+    """Testa fluxo completo de exclusão de conta (LGPD Art. 18)."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria usuário
+    email = "delete-test@example.com"
+    password = "senha-para-deletar-123!"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Delete", "email": email, "password": password},
+    )
+    assert r.status_code == 201
+    csrf_token = r.json()["csrf_token"]
+    client.headers["X-CSRF-Token"] = csrf_token
+    user_id = r.json()["id"]
+
+    # Cria alguns dados do usuário
+    client.post("/api/profile/skills", json={"name": "Python", "level": 3})
+    client.post("/api/profile/skills", json={"name": "SQL", "level": 2})
+    client.post(
+        "/api/documents", json={"name": "Meu CV", "text": "Conteúdo privado do usuário"}
+    ).json()
+
+    # Headers para requests com body (inclui CSRF token)
+    delete_headers = {"Content-Type": "application/json", "X-CSRF-Token": csrf_token}
+
+    # Tenta excluir com senha incorreta
+    r = client.request(
+        "DELETE",
+        "/api/auth/account",
+        content=json.dumps({"password": "senha-errada-456!"}),
+        headers=delete_headers,
+    )
+    assert r.status_code == 401
+    assert "incorreta" in r.json()["detail"].lower()
+
+    # Verifica que o usuário ainda existe e dados estão intactos
+    r = client.get("/api/profile")
+    assert r.status_code == 200
+    assert len(r.json()["data"]["desired_roles"]) == 0  # não alteramos desired_roles
+    skills = r.json()["skills"]
+    assert len(skills) == 2
+
+    # Exclui a conta com senha correta
+    r = client.request(
+        "DELETE",
+        "/api/auth/account",
+        content=json.dumps({"password": password}),
+        headers=delete_headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert "excluída" in r.json()["message"].lower()
+
+    # Verifica que a sessão foi revogada (cookie removido)
+    assert "careeros_session" not in client.cookies
+
+    # Tenta acessar endpoint autenticado - deve falhar com 401
+    r = client.get("/api/auth/me")
+    assert r.status_code == 401
+
+    # Tenta fazer login com a conta excluída - deve falhar
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 401
+
+    # Verifica no banco que o usuário e dados foram removidos em cascata
+    with database() as db:
+        from app.models import Document, ProfileSkill, User
+
+        assert db.scalar(select(User).where(User.id == user_id)) is None
+        assert db.scalars(select(ProfileSkill).where(ProfileSkill.user_id == user_id)).all() == []
+        assert db.scalars(select(Document).where(Document.user_id == user_id)).all() == []
+
+
+def test_account_deletion_isolation(client, monkeypatch, vacancy):
+    """Testa que usuário não pode excluir conta de outro usuário."""
+    from app.main import app
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria primeiro usuário com dados
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario 1", "email": "user1@example.com", "password": "senha-123!"},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    user1_id = r.json()["id"]
+
+    # Cria vaga e aplicação do usuário 1
+    job = client.post("/api/jobs", json=vacancy).json()
+    job_id = job["id"]
+
+    # Cria segundo usuário
+    with TestClient(app) as other:
+        r = other.post(
+            "/api/auth/register",
+            json={"name": "Usuario 2", "email": "user2@example.com", "password": "senha-456!"},
+        )
+        other.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+        other_csrf = r.json()["csrf_token"]
+        other_delete_headers = {"Content-Type": "application/json", "X-CSRF-Token": other_csrf}
+
+        # Tenta excluir conta do usuário 1 (não autenticado como user1)
+        # Isso não deveria ser possível pois o endpoint usa current_user
+        # O usuário 2 só pode excluir a própria conta
+        r = other.request(
+            "DELETE",
+            "/api/auth/account",
+            content=json.dumps({"password": "senha-456!"}),
+            headers=other_delete_headers,
+        )
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+
+        # Verifica que usuário 2 foi excluído
+        r = other.get("/api/auth/me")
+        assert r.status_code == 401
+
+        # Verifica que usuário 1 NÃO foi afetado
+        r = client.get("/api/auth/me")
+        assert r.status_code == 200
+        assert r.json()["id"] == user1_id
+        assert client.get(f"/api/jobs/{job_id}").status_code == 200

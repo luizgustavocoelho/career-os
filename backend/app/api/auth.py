@@ -7,8 +7,16 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import PasswordResetToken, Profile, SessionToken, User
-from app.schemas import DNA, AuthInput, PasswordResetConfirm, PasswordResetRequest
+from app.models import EmailVerificationToken, PasswordResetToken, Profile, SessionToken, User
+from app.schemas import (
+    DNA,
+    AccountDeletionConfirm,
+    AuthInput,
+    EmailVerificationConfirm,
+    EmailVerificationRequest,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+)
 from app.security import (
     COOKIE,
     DUMMY_HASH,
@@ -21,7 +29,7 @@ from app.security import (
     throttle,
     user_count,
 )
-from app.services.email import send_password_reset_email
+from app.services.email import send_password_reset_email, send_verification_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -190,3 +198,122 @@ def password_reset_confirm(
 
     # Cria nova sessão
     return create_session(db, user, response)
+
+
+@router.post("/verification/send")
+def verification_send(
+    body: EmailVerificationRequest,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Envia e-mail de verificação. Não enumera e-mail cadastrado."""
+    throttle(db, "verification-send:" + (request.client.host if request.client else "local"), 5)
+    throttle(db, "verification-send-email:" + str(body.email).lower(), 3)
+
+    email = str(body.email).lower()
+    user = db.scalar(select(User).where(User.email == email))
+
+    # Sempre retorna sucesso para não enumerar e-mails
+    if not user:
+        return {"ok": True}
+
+    # Se já verificado, não precisa reenviar
+    if user.email_verified:
+        return {"ok": True, "already_verified": True}
+
+    # Invalida tokens anteriores não usados
+    db.execute(
+        delete(EmailVerificationToken).where(
+            EmailVerificationToken.user_id == user.id, EmailVerificationToken.used.is_(False)
+        )
+    )
+
+    # Cria novo token
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = digest(raw_token)
+    expires_at = now() + timedelta(hours=24)
+
+    verification_token = EmailVerificationToken(
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+    )
+    db.add(verification_token)
+    db.flush()
+
+    # Gera URL de verificação
+    cfg = settings()
+    verification_url = f"{cfg.app_origin}/verify-email?token={raw_token}"
+
+    # Envia e-mail (loga em desenvolvimento)
+    send_verification_email(email, verification_url)
+
+    return {"ok": True}
+
+
+@router.post("/verification/confirm")
+def verification_confirm(
+    body: EmailVerificationConfirm,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Confirma verificação de e-mail com token."""
+    throttle(db, "verification-confirm:" + (request.client.host if request.client else "local"), 10)
+
+    token_hash = digest(body.token)
+    verification_token = db.scalar(
+        select(EmailVerificationToken).where(
+            EmailVerificationToken.token_hash == token_hash,
+            EmailVerificationToken.used.is_(False),
+            EmailVerificationToken.expires_at > now(),
+        )
+    )
+
+    if not verification_token:
+        raise HTTPException(400, "Token inválido ou expirado. Solicite novo e-mail de verificação.")
+
+    user = db.get(User, verification_token.user_id)
+    if not user:
+        raise HTTPException(400, "Token inválido.")
+
+    # Marca e-mail como verificado
+    user.email_verified = True
+
+    # Marca token como usado
+    verification_token.used = True
+
+    return {"ok": True, "email_verified": True}
+
+
+@router.get("/verification/status")
+def verification_status(user=Depends(current_user)):
+    """Retorna status de verificação do e-mail do usuário autenticado."""
+    return {"email_verified": user.email_verified}
+
+
+@router.delete("/account")
+def account_delete(
+    body: AccountDeletionConfirm,
+    request: Request,
+    response: Response,
+    user=Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Exclui a conta do usuário autenticado (LGPD Art. 18).
+    Requer confirmação de senha. Remove todos os dados em cascata e revoga a sessão.
+    """
+    # Verifica senha
+    if not check_password(user.password_hash, body.password):
+        raise HTTPException(401, "Senha incorreta. A exclusão da conta requer confirmação.")
+
+    # Revoga a sessão atual
+    db.delete(request.state.session)
+    response.delete_cookie(COOKIE, path="/")
+
+    # Exclui o usuário (CASCADE remove todos os dados owned)
+    db.delete(user)
+
+    return {
+        "ok": True,
+        "message": "Conta excluída permanentemente. Todos os seus dados foram removidos.",
+    }

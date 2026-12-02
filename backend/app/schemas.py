@@ -263,3 +263,15 @@ class PasswordResetRequest(Schema):
 class PasswordResetConfirm(Schema):
     token: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=9, max_length=128)
+
+
+class EmailVerificationRequest(Schema):
+    email: EmailStr
+
+
+class EmailVerificationConfirm(Schema):
+    token: str = Field(min_length=1, max_length=128)
+
+
+class AccountDeletionConfirm(Schema):
+    password: str = Field(min_length=9, max_length=128)
