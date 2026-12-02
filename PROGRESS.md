@@ -51,20 +51,60 @@
 
 ---
 
-### Priority 1.5 - Admin Audit & Metrics ⏳ PENDING
-- **Status**: Not started
+### Priority 1.5 - Admin Audit & Metrics ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - User.is_admin field (added in previous migration)
+  - `backend/migrations/versions/a98170affb94_add_admin_flag.py` - Migration
+  - `backend/app/security.py` - current_admin dependency
+  - `backend/app/api/admin.py` - Admin API endpoints (metrics, users, rate-limits, tasks, ai-usage, health)
+  - `backend/app/main.py` - Registered admin router
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: Admin-only endpoints (403 for non-admins), no self-demotion, proper 404/409 responses
 
-### Priority 1.6 - Granular Rate Limits ⏳ PENDING
-- **Status**: Not started
+### Priority 1.6 - Granular Rate Limits ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/security.py` - Added `api_rate_limit` dependency with configurable limits (1000 req/min read, 300 req/min write per user per endpoint)
+  - `backend/app/api/jobs.py` - Added rate limit dependency
+  - `backend/app/api/applications.py` - Added rate limit dependency
+  - `backend/app/api/documents.py` - Added rate limit dependency
+  - `backend/app/api/insights.py` - Added rate limit dependency
+  - `backend/app/api/profile.py` - Added rate limit dependency
+  - `backend/app/api/searches.py` - Added rate limit dependency
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: Per-user per-endpoint rate limits, skipped in development/test environments, existing auth/MFA rate limits preserved
 
-### Priority 1.7 - Retention & Purge Policies ⏳ PENDING
-- **Status**: Not started
+### Priority 1.7 - Retention & Purge Policies ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/services/retention.py` - New retention service with purge functions for all data types
+  - `backend/app/worker.py` - Added retention task scheduling and processing
+- **Retention periods**: Sessions (30d), Rate limits (7d), Password reset tokens (2d), Email verification tokens (2d), Used backup codes (90d), AI usage (90d), Tasks (30d), Read notifications (30d), Worker heartbeats (7d)
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: Automated daily purge via worker, no user data deleted prematurely, cascade deletes respected
 
-### Priority 1.8 - Granular AI Consent ⏳ PENDING
-- **Status**: Not started
+### Priority 1.8 - Granular AI Consent ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - Added AIConsent model with kind, granted, granted_at, revoked_at fields
+  - `backend/migrations/versions/9dbbffb7adb7_add_ai_consent_model.py` - Migration
+  - `backend/app/schemas.py` - Added AIConsentKind, AIConsentRequest, AIConsentResponse, AIConsentStatus schemas
+  - `backend/app/api/ai_consent.py` - New API endpoints GET/POST /api/ai/consent
+  - `backend/app/ai/provider.py` - Updated run_ai to check granular consent via check_ai_consent()
+  - `backend/app/main.py` - Registered ai_consent router
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: Per-operation consent (parse_resume, parse_job, analyze_match, generate_message, prepare_interview, career_coach), fallback to global ai_consent flag for backward compatibility, consent checked before every AI call
 
-### Priority 1.9 - /healthz Readiness Probe ⏳ PENDING
-- **Status**: Not started
+### Priority 1.9 - /healthz Readiness Probe ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/main.py` - Added /api/health (liveness) and /api/ready (readiness) endpoints
+- **Endpoints**:
+  - `GET /api/health` - Liveness probe: simple check that application is running (returns {"status": "ok"})
+  - `GET /api/ready` - Readiness probe: verifies database connectivity, migrations up to date, worker heartbeat < 5 minutes, disk space > 10%
+- **Tests**: Updated test_ready_rejects_old_schema to test /api/ready with worker heartbeat
+- **Security**: No authentication required, safe for load balancer/Kubernetes probes
 
 ---
 
@@ -81,5 +121,5 @@
 ---
 
 ## Next Actions
-1. Implement Priority 1.5 - Admin Audit & Metrics
-2. Continue through remaining Phase 1 priorities
+1. Continue through remaining Phase 1 priorities (if any)
+2. Begin Phase 2 priorities per ROADMAP.md

@@ -1,19 +1,33 @@
 import json
 import logging
+import shutil
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import applications, auth, documents, insights, jobs, mfa, profile, searches
+from app.api import (
+    admin,
+    ai_consent,
+    applications,
+    auth,
+    documents,
+    insights,
+    jobs,
+    mfa,
+    profile,
+    searches,
+)
 from app.config import settings
 from app.db import SessionLocal
+from app.models import WorkerHeartbeat, now
 from app.services.health import expected_revision
 
 log = logging.getLogger("careeros")
@@ -119,16 +133,47 @@ async def integrity_error(request, exc):
 
 @app.get("/api/health")
 def health():
+    """Liveness probe - simple check that the application is running."""
+    return {"status": "ok"}
+
+
+@app.get("/api/ready")
+def ready():
+    """Readiness probe - checks if the application can serve traffic.
+    Verifies: database connectivity, migrations up to date, worker heartbeat recent, disk space > 10%."""
     try:
         with SessionLocal() as db:
+            # Check database connectivity
             db.execute(text("SELECT 1"))
+            # Check migrations are up to date
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             if revision != expected_revision():
                 raise RuntimeError("Migrations pending")
-        return {"status": "ok", "database": "ok"}
-    except Exception:
+            # Check worker heartbeat is recent (< 5 minutes)
+            heartbeat = db.scalar(
+                select(WorkerHeartbeat.id).order_by(WorkerHeartbeat.updated_at.desc())
+            )
+            if not heartbeat:
+                raise RuntimeError("No worker heartbeat")
+            hb = db.get(WorkerHeartbeat, heartbeat)
+            if not hb or hb.updated_at < now() - timedelta(minutes=5):
+                raise RuntimeError("Worker heartbeat stale")
+
+        # Check disk space > 10%
+        total, used, free = shutil.disk_usage(".")
+        if free / total < 0.1:
+            raise RuntimeError("Low disk space")
+
+        return {
+            "status": "ready",
+            "database": "ok",
+            "migrations": "ok",
+            "worker": "ok",
+            "disk": "ok",
+        }
+    except Exception as e:
         return JSONResponse(
-            {"status": "unavailable", "detail": "Banco indisponível ou migrations pendentes."},
+            {"status": "not ready", "detail": str(e)},
             status_code=503,
         )
 
@@ -142,5 +187,7 @@ for router in (
     applications.router,
     insights.router,
     searches.router,
+    admin.router,
+    ai_consent.router,
 ):
     app.include_router(router, prefix="/api")

@@ -101,8 +101,9 @@ def test_diagnostics_contains_no_connection_secrets(client, user):
         assert secret not in response.text
 
 
-def test_health_rejects_old_schema(client, database, monkeypatch):
+def test_ready_rejects_old_schema(client, database, monkeypatch):
     import app.main as main
+    from app.models import WorkerHeartbeat, now
     from app.services.health import expected_revision
 
     monkeypatch.setattr(main, "SessionLocal", database)
@@ -110,13 +111,16 @@ def test_health_rejects_old_schema(client, database, monkeypatch):
         db.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         db.execute(text("INSERT INTO alembic_version VALUES ('old')"))
         db.commit()
-    assert client.get("/api/health").status_code == 503
+    assert client.get("/api/ready").status_code == 503
     with database() as db:
         db.execute(
             text("UPDATE alembic_version SET version_num=:head"), {"head": expected_revision()}
         )
+        # Add worker heartbeat for readiness check
+        hb = WorkerHeartbeat(id="test-worker", updated_at=now())
+        db.add(hb)
         db.commit()
-    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/ready").status_code == 200
 
 
 def test_html_escapes_untrusted_document_content():
