@@ -27,6 +27,7 @@ from app.api import (
     jobs,
     mfa,
     profile,
+    radar,
     searches,
 )
 from app.config import settings
@@ -195,6 +196,7 @@ for router in (
     career_gap.router,
     career_plan.router,
     interview_simulation.router,
+    radar.router,
     admin.router,
     ai_consent.router,
 ):

@@ -229,7 +229,36 @@
 
 ---
 
+### EP-05 Market Intelligence / Radar (M02) ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/api/radar.py` - New radar/market intelligence API with manual search, saved searches, board sources
+  - `backend/app/main.py` - Registered radar router
+- **Endpoints**:
+  - `GET /api/radar/providers` - List providers with configuration status
+  - `POST /api/radar/search` - Manual job search across providers with provenance
+  - `POST /api/radar/search/from-url` - Import single job from Greenhouse/Lever URL
+  - `GET/POST/PUT/DELETE /api/radar/saved-searches` - CRUD for periodic searches
+  - `POST /api/radar/saved-searches/{id}/run` - Manual trigger for saved search
+  - `GET/POST/PUT/DELETE /api/radar/sources` - CRUD for board sources (Greenhouse/Lever)
+  - `POST /api/radar/sources/{id}/sync` - Sync board source
+  - `GET /api/radar/jobs` - List jobs with radar-specific filtering
+- **Features**:
+  - Multi-provider search: Jooble (search API), Greenhouse, Lever (board APIs)
+  - Provenance tracking on every job: provider, board, keyword, fetched_at
+  - Deduplication with identity tracking (preserves provenance history per AC-201)
+  - Filters that don't silently discard unknown attributes (FR-202): unknown work_model/seniority pass through
+  - Provider error reporting per provider (FR-203)
+  - Specific error when Jooble not configured (AC-202)
+  - Rate limiting per provider (Jooble: 10/min, 100/day, 2000/month)
+  - Saved searches with configurable cadence (12/24/48/168 hours)
+  - Board source management with enable/disable
+  - Integration with existing worker for periodic execution
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, API keys only on server, no PII in logs
+
+---
+
 ## Next Actions
-1. EP-05 Market Intelligence (real job sources) - M02
-2. EP-08 AI Gateway (cost control, consent, eval)
-3. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. EP-08 AI Gateway (cost control, consent, eval)
+2. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
