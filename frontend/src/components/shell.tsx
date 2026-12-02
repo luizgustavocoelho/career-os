@@ -22,6 +22,7 @@ import {
   X,
   Columns3,
   Settings2,
+  Map,
 } from "lucide-react";
 import { api, post } from "@/lib/api";
 import { useSession } from "./session";
@@ -34,6 +35,7 @@ const nav = [
   { href: "/interviews", label: "Entrevistas", icon: CalendarDays },
   { href: "/coach", label: "Career Coach", icon: Sparkles },
   { href: "/gaps", label: "Career Gap", icon: Target },
+  { href: "/plan", label: "Plano de Carreira", icon: Map },
   { href: "/analytics", label: "Analytics", icon: Activity },
 ];
 type Notice = {

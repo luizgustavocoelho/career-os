@@ -301,3 +301,46 @@ export const COMPONENTS: Record<string, string> = {
   skill_gap: "Cobertura de requisitos",
   seniority: "Senioridade",
 };
+
+export type CareerPlanResource = {
+  title: string;
+  url: string;
+  type: "course" | "book" | "article" | "video" | "certification" | "tool" | "other";
+  access_type: "free" | "freemium" | "paid" | "subscription";
+  checked_at: string | null;
+};
+
+export type CareerPlanMilestoneResponse = {
+  id: string;
+  plan_id: string;
+  title: string;
+  description: string;
+  order: number;
+  depends_on: string[];
+  estimated_weeks: number;
+  start_week: number | null;
+  target_date: string | null;
+  completion_criteria: string;
+  resources: CareerPlanResource[];
+  status: string;
+  completed_at: string | null;
+  evidence_id: string | null;
+  version: number;
+  created_at: string;
+};
+
+export type CareerPlanResponse = {
+  id: string;
+  goal_id: string;
+  title: string;
+  description: string;
+  horizon_weeks: number;
+  hours_per_week: number;
+  budget: number | null;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  version: number;
+  created_at: string;
+  milestones: CareerPlanMilestoneResponse[];
+};
