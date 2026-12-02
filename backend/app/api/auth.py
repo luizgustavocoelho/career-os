@@ -1,21 +1,27 @@
+import secrets
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import Profile, User
-from app.schemas import DNA, AuthInput
+from app.models import PasswordResetToken, Profile, SessionToken, User
+from app.schemas import DNA, AuthInput, PasswordResetConfirm, PasswordResetRequest
 from app.security import (
     COOKIE,
     DUMMY_HASH,
     check_password,
     create_session,
     current_user,
+    digest,
     hasher,
+    now,
     throttle,
     user_count,
 )
+from app.services.email import send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -98,3 +104,89 @@ def logout(
     db.delete(request.state.session)
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
+
+
+@router.post("/password/reset-request")
+def password_reset_request(
+    body: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Solicita recuperação de senha. Não enumera e-mail cadastrado."""
+    throttle(db, "reset-request:" + (request.client.host if request.client else "local"), 5)
+    throttle(db, "reset-request-email:" + str(body.email).lower(), 3)
+
+    email = str(body.email).lower()
+    user = db.scalar(select(User).where(User.email == email))
+
+    # Sempre retorna sucesso para não enumerar e-mails
+    if not user:
+        return {"ok": True}
+
+    # Invalida tokens anteriores não usados
+    db.execute(
+        delete(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id, PasswordResetToken.used.is_(False)
+        )
+    )
+
+    # Cria novo token
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = digest(raw_token)
+    expires_at = now() + timedelta(hours=1)
+
+    reset_token = PasswordResetToken(
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+    )
+    db.add(reset_token)
+    db.flush()
+
+    # Gera URL de recuperação
+    cfg = settings()
+    reset_url = f"{cfg.app_origin}/reset-password?token={raw_token}"
+
+    # Envia e-mail (loga em desenvolvimento)
+    send_password_reset_email(email, reset_url)
+
+    return {"ok": True}
+
+
+@router.post("/password/reset-confirm")
+def password_reset_confirm(
+    body: PasswordResetConfirm,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Confirma recuperação de senha com token."""
+    throttle(db, "reset-confirm:" + (request.client.host if request.client else "local"), 10)
+
+    token_hash = digest(body.token)
+    reset_token = db.scalar(
+        select(PasswordResetToken).where(
+            PasswordResetToken.token_hash == token_hash,
+            PasswordResetToken.used.is_(False),
+            PasswordResetToken.expires_at > now(),
+        )
+    )
+
+    if not reset_token:
+        raise HTTPException(400, "Token inválido ou expirado. Solicite nova recuperação.")
+
+    user = db.get(User, reset_token.user_id)
+    if not user:
+        raise HTTPException(400, "Token inválido.")
+
+    # Atualiza senha
+    user.password_hash = hasher.hash(body.password)
+
+    # Marca token como usado
+    reset_token.used = True
+
+    # Revoga todas as sessões do usuário
+    db.execute(delete(SessionToken).where(SessionToken.user_id == user.id))
+
+    # Cria nova sessão
+    return create_session(db, user, response)

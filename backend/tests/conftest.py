@@ -33,6 +33,7 @@ def database(monkeypatch):
 
     app.dependency_overrides[get_db] = override
     monkeypatch.setattr(settings(), "registration_limit", 0)
+    monkeypatch.setattr(settings(), "registration_enabled", True)
     monkeypatch.setattr(settings(), "openai_api_key", "")
     yield factory
     app.dependency_overrides.clear()

@@ -314,3 +314,10 @@ class Notification(Owned, Base):
     title: Mapped[str] = mapped_column(String(300))
     job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
     read: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class PasswordResetToken(Owned, Base):
+    __tablename__ = "password_reset_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)

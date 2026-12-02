@@ -254,3 +254,12 @@ class ResumeSelection(Schema):
     profile_version: int = Field(ge=1)
     experiences: list[int] | None = Field(default=None, max_length=60)
     projects: list[int] | None = Field(default=None, max_length=80)
+
+
+class PasswordResetRequest(Schema):
+    email: EmailStr
+
+
+class PasswordResetConfirm(Schema):
+    token: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=9, max_length=128)

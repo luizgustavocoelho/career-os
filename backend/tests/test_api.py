@@ -379,3 +379,153 @@ def test_password_minimum_nine_characters(client, monkeypatch):
 
     assert register("Abc123!x").status_code == 422
     assert register("Abc123!xy").status_code == 201
+
+
+def test_password_reset_flow(client, monkeypatch, database):
+    """Testa fluxo completo de recuperação de senha."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    # Cria usuário
+    email = "reset-test@example.com"
+    r = client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Reset", "email": email, "password": "senha-antiga-123!"},
+    )
+    assert r.status_code == 201
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+
+    # Limpa log anterior para evitar tokens de execuções passadas
+    from pathlib import Path
+
+    log_dir = Path("data/email_logs")
+    log_file = log_dir / f"reset_{email.replace('@', '_at_')}.log"
+    if log_file.exists():
+        log_file.unlink()
+
+    # Solicita recuperação - não enumera e-mail
+    r = client.post("/api/auth/password/reset-request", json={"email": "nao-existe@example.com"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Solicita recuperação para e-mail real
+    r = client.post("/api/auth/password/reset-request", json={"email": email})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Verifica se o e-mail foi logado (desenvolvimento)
+    log_files = list(log_dir.glob(f"reset_{email.replace('@', '_at_')}.log"))
+    assert len(log_files) == 1
+    log_content = log_files[0].read_text(encoding="utf-8")
+    assert "Recuperação de senha" in log_content
+    assert "token=" in log_content
+
+    # Extrai o token do log (agora só tem o token desta execução)
+    import re
+
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # Confirma recuperação com token válido
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "nova-senha-456!"},
+    )
+    assert r.status_code == 200
+    assert "csrf_token" in r.json()
+
+    # Verifica que a nova senha funciona
+    r = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "nova-senha-456!"},
+    )
+    assert r.status_code == 200
+
+    # Verifica que a senha antiga não funciona mais
+    r = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "senha-antiga-123!"},
+    )
+    assert r.status_code == 401
+
+    # Verifica que token usado não funciona mais
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "outra-senha-789!"},
+    )
+    assert r.status_code == 400
+
+
+def test_password_reset_token_expiry(client, monkeypatch, database):
+    """Testa expiração de token de recuperação."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models import PasswordResetToken, User
+    from app.security import now
+
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "expiry-test@example.com"
+    client.post(
+        "/api/auth/register",
+        json={"name": "Usuario Expiry", "email": email, "password": "senha-123!"},
+    )
+
+    # Cria token expirado diretamente no banco
+    with database() as db:
+        from app.security import digest
+
+        user = db.scalar(select(User).where(User.email == email))
+        expired_token = PasswordResetToken(
+            user_id=user.id,
+            token_hash=digest("expired-token"),
+            expires_at=now() - timedelta(hours=2),
+        )
+        db.add(expired_token)
+        db.commit()
+
+    # Tenta usar token expirado
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": "expired-token", "password": "nova-senha-456!"},
+    )
+    assert r.status_code == 400
+    assert "expirado" in r.json()["detail"].lower()
+
+
+def test_password_reset_rate_limits(client, monkeypatch):
+    """Testa rate limits nos endpoints de recuperação."""
+    monkeypatch.setattr(settings(), "registration_enabled", True)
+    monkeypatch.setattr(settings(), "registration_limit", 0)
+
+    email = "ratelimit@example.com"
+    client.post(
+        "/api/auth/register",
+        json={"name": "Usuario RL", "email": email, "password": "senha-123!"},
+    )
+
+    # Limite por e-mail: 3 requisições (é mais restritivo que o limite por IP de 5)
+    for i in range(3):
+        r = client.post("/api/auth/password/reset-request", json={"email": email})
+        assert r.status_code == 200
+
+    r = client.post("/api/auth/password/reset-request", json={"email": email})
+    assert r.status_code == 429
+
+    # Limite por IP: 5 requisições (testa com e-mail diferente para não atingir limite de e-mail)
+    # Nota: o TestClient compartilha o mesmo IP, então o primeiro cliente já fez 4 requisições
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as other:
+        # O limite por IP é 5; o primeiro cliente fez 4, então só 1 mais deve passar
+        r = other.post("/api/auth/password/reset-request", json={"email": "outro0@example.com"})
+        assert r.status_code == 200
+        # A 6ª requisição do mesmo IP deve falhar
+        r = other.post("/api/auth/password/reset-request", json={"email": "outro1@example.com"})
+        assert r.status_code == 429
