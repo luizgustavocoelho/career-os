@@ -1,6 +1,6 @@
 "use client";
 import { Overview } from "@/lib/types";
-import { Empty, ErrorBox, Heading, Loading, useLoad } from "@/components/ui";
+import { Empty, ErrorBox, Heading, Loading, useLoad, VisuallyHidden } from "@/components/ui";
 export default function Analytics() {
   const { data: d, error } = useLoad<Overview>("/analytics");
   if (!d) return error ? <ErrorBox message={error} /> : <Loading />;
@@ -11,7 +11,7 @@ export default function Analytics() {
         title="Analytics"
         description="Observe padrões, acompanhe resultados e ajuste o caminho com dados reais."
       />
-      <div className="stats-grid">
+      <div className="stats-grid" role="list" aria-label="Métricas principais">
         {[
           [
             "Taxa de candidatura",
@@ -24,7 +24,7 @@ export default function Analytics() {
           ["Entrevistas técnicas", d.technical_interviews],
           ["Ofertas", d.offers],
         ].map(([k, v]) => (
-          <div className="stat-card" key={k}>
+          <div className="stat-card" key={k} role="listitem">
             <span>{k}</span>
             <strong>{v}</strong>
           </div>
@@ -41,40 +41,44 @@ export default function Analytics() {
         </section>
       )}
       <div className="analytics-grid">
-        <section className="panel">
-          <h3>Etapas alcançadas</h3>
+        <section className="panel" aria-labelledby="pipeline-heading">
+          <h3 id="pipeline-heading">Etapas alcançadas</h3>
           <p className="muted">
             Candidaturas únicas que passaram por cada etapa.
           </p>
-          <Bars
+          <AccessibleBars
+            label="Etapas do pipeline"
             rows={d.pipeline
               .filter((p) => p.ever_reached)
               .map((p) => ({ label: p.label, value: p.ever_reached }))}
           />
         </section>
-        <section className="panel">
-          <h3>Candidaturas por semana</h3>
+        <section className="panel" aria-labelledby="weekly-heading">
+          <h3 id="weekly-heading">Candidaturas por semana</h3>
           <p className="muted">Eventos de envio registrados na timeline.</p>
-          <Bars
+          <AccessibleBars
+            label="Candidaturas por semana"
             rows={d.weekly.map((w) => ({
               label: w.week,
               value: w.applications,
             }))}
           />
         </section>
-        <section className="panel">
-          <h3>Faixas de Opportunity Score</h3>
-          <Bars
+        <section className="panel" aria-labelledby="score-heading">
+          <h3 id="score-heading">Faixas de Opportunity Score</h3>
+          <AccessibleBars
+            label="Distribuição de scores"
             rows={d.score_ranges.map((s) => ({
               label: s.label,
               value: s.count,
             }))}
           />
         </section>
-        <section className="panel">
-          <h3>Tempo médio entre etapas</h3>
+        <section className="panel" aria-labelledby="transition-heading">
+          <h3 id="transition-heading">Tempo médio entre etapas</h3>
           <p className="muted">Dias entre eventos consecutivos registrados.</p>
-          <Bars
+          <AccessibleBars
+            label="Tempo entre etapas em dias"
             rows={Object.entries(d.transition_days).map(([label, value]) => ({
               label,
               value,
@@ -83,23 +87,23 @@ export default function Analytics() {
         </section>
       </div>
       <div className="analytics-grid">
-        {[
-          ["Fontes", d.sources],
-          ["Cargos", d.roles],
-        ].map(([title, group]) => (
-          <section className="panel" key={String(title)}>
-            <h3>{String(title)} e entrevistas</h3>
+        {([
+          ["Fontes", d.sources] as const,
+          ["Cargos", d.roles] as const,
+        ]).map(([title, group]) => (
+          <section className="panel" key={title} aria-labelledby={`${title.toLowerCase()}-heading`}>
+            <h3 id={`${title.toLowerCase()}-heading`}>{title} e entrevistas</h3>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>{String(title)}</th>
-                    <th>Envios</th>
-                    <th>Com entrevista</th>
+                    <th scope="col">{title}</th>
+                    <th scope="col">Envios</th>
+                    <th scope="col">Com entrevista</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {Object.entries(group as Overview["sources"]).map(
+                  {Object.entries(group).map(
                     ([label, v]) => (
                       <tr key={label}>
                         <td>{label}</td>
@@ -114,10 +118,11 @@ export default function Analytics() {
           </section>
         ))}
       </div>
-      <section className="panel">
-        <h3>Motivos de rejeição informados</h3>
+      <section className="panel" aria-labelledby="rejection-heading">
+        <h3 id="rejection-heading">Motivos de rejeição informados</h3>
         {Object.keys(d.rejection_reasons).length ? (
-          <Bars
+          <AccessibleBars
+            label="Motivos de rejeição"
             rows={Object.entries(d.rejection_reasons).map(([label, value]) => ({
               label,
               value,
@@ -137,20 +142,32 @@ export default function Analytics() {
     </>
   );
 }
-function Bars({ rows }: { rows: { label: string; value: number }[] }) {
+
+function AccessibleBars({
+  label,
+  rows,
+}: {
+  label: string;
+  rows: { label: string; value: number }[];
+}) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <div className="bars">
+    <div className="bars" role="img" aria-label={label}>
       {rows.length ? (
-        rows.map((r, i) => (
-          <div className="chart-row" key={i}>
-            <span>{r.label}</span>
-            <div className="bar-track">
-              <span style={{ width: `${(100 * r.value) / max}%` }} />
+        <>
+          <VisuallyHidden>
+            {label}: {rows.map((r) => `${r.label} ${r.value}`).join(", ")}
+          </VisuallyHidden>
+          {rows.map((r, i) => (
+            <div className="chart-row" key={i} role="listitem" aria-label={`${r.label}: ${r.value}`}>
+              <span>{r.label}</span>
+              <div className="bar-track" role="presentation">
+                <span style={{ width: `${(100 * r.value) / max}%` }} />
+              </div>
+              <b>{r.value}</b>
             </div>
-            <b>{r.value}</b>
-          </div>
-        ))
+          ))}
+        </>
       ) : (
         <p className="muted">Sem eventos suficientes neste período.</p>
       )}

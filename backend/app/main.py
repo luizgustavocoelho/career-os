@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api import (
     admin,
     ai_consent,
+    ai_gateway,
     applications,
     auth,
     career_gap,
@@ -199,5 +200,6 @@ for router in (
     radar.router,
     admin.router,
     ai_consent.router,
+    ai_gateway.router,
 ):
     app.include_router(router, prefix="/api")

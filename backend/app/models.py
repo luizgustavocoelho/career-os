@@ -543,3 +543,67 @@ class BackupCode(Owned, Base):
     code_hash: Mapped[str] = mapped_column(String(64), unique=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime)
     __table_args__ = (UniqueConstraint("user_id"),)
+
+
+class AIQuota(Owned, Base):
+    """Atomic quota per user/operation/plan for AI gateway cost control."""
+
+    __tablename__ = "ai_quotas"
+    kind: Mapped[str] = mapped_column(String(60))  # parse_resume, parse_job, etc.
+    plan: Mapped[str] = mapped_column(String(40), default="default")  # default, premium, etc.
+    limit_calls: Mapped[int] = mapped_column(Integer, default=30)
+    limit_tokens: Mapped[int] = mapped_column(Integer, default=100000)
+    period: Mapped[str] = mapped_column(String(20), default="day")  # day, month
+    used_calls: Mapped[int] = mapped_column(Integer, default=0)
+    used_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    period_start: Mapped[datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "plan", name="uq_ai_quota_user_kind_plan"),
+    )
+
+
+class AICostTable(Base):
+    """Versioned cost table for AI models (USD per 1M tokens)."""
+
+    __tablename__ = "ai_cost_tables"
+    model_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[str] = mapped_column(String(30), primary_key=True)
+    input_usd_per_1m: Mapped[float] = mapped_column(Float)
+    output_usd_per_1m: Mapped[float] = mapped_column(Float)
+    effective_from: Mapped[datetime] = mapped_column(DateTime, default=now)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AIEvaluation(Owned, Base):
+    """Evaluation harness for AI output quality assessment."""
+
+    __tablename__ = "ai_evaluations"
+    kind: Mapped[str] = mapped_column(String(60))  # parse_resume, parse_job, etc.
+    model_id: Mapped[str] = mapped_column(String(80))
+    prompt_version: Mapped[str] = mapped_column(String(30))
+    schema_version: Mapped[str] = mapped_column(String(30))
+    # Test case
+    test_case_id: Mapped[str] = mapped_column(String(100))
+    input_data: Mapped[dict] = mapped_column(JSON)
+    expected_output: Mapped[dict | None] = mapped_column(JSON)
+    # Results
+    actual_output: Mapped[dict | None] = mapped_column(JSON)
+    passed: Mapped[bool | None] = mapped_column(Boolean)
+    score: Mapped[float | None] = mapped_column(Float)  # 0-1 quality score
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    tokens_used: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    evaluator: Mapped[str] = mapped_column(String(40))  # human, automated, llm_judge
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class AIKillSwitch(Base):
+    """Global kill switch for AI operations."""
+
+    __tablename__ = "ai_kill_switch"
+    id: Mapped[str] = mapped_column(String(1), primary_key=True, default="s")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_by: Mapped[str | None] = mapped_column(String(36))  # admin user_id

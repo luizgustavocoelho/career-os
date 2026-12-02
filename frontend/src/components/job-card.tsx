@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight, MapPin, Star } from "lucide-react";
 import { Job, MODES, PRIORITIES, STATES } from "@/lib/types";
 import { api, date, post } from "@/lib/api";
-import { Badge, Score } from "./ui";
+import { Score, StatusIndicator, VisuallyHidden } from "./ui";
 export function JobCard({
   job,
   onUpdate,
@@ -11,10 +11,33 @@ export function JobCard({
   job: Job;
   onUpdate?: () => void;
 }) {
+  const getStatusType = (status: string) => {
+    const completed = ["hired", "offer", "rejected", "withdrawn", "no_response"];
+    const running = ["recruiter", "screening", "hr_interview", "technical", "case", "final"];
+    if (completed.includes(status)) return "success";
+    if (running.includes(status)) return "running";
+    return "pending";
+  };
+
+  const getPriorityStatus = (classification: string) => {
+    switch (classification) {
+      case "high":
+        return "success";
+      case "worth":
+        return "info";
+      case "review":
+        return "warning";
+      case "low":
+        return "error";
+      default:
+        return "info";
+    }
+  };
+
   return (
     <article className="job-card">
       <div className="job-card-top">
-        <span className="company-logo">
+        <span className="company-logo" aria-hidden="true">
           {job.company.slice(0, 2).toUpperCase()}
         </span>
         <div>
@@ -23,9 +46,8 @@ export function JobCard({
         </div>
         <button
           className={`icon-button favorite ${job.favorite ? "selected" : ""}`}
-          title={
-            job.favorite ? "Remover dos favoritos" : "Salvar nos favoritos"
-          }
+          aria-label={job.favorite ? "Remover dos favoritos" : "Salvar nos favoritos"}
+          aria-pressed={job.favorite}
           onClick={async () => {
             try {
               await post(`/jobs/${job.id}/favorite`);
@@ -35,21 +57,25 @@ export function JobCard({
             }
           }}
         >
-          <Star size={17} fill={job.favorite ? "currentColor" : "none"} />
+          <Star size={17} fill={job.favorite ? "currentColor" : "none"} aria-hidden="true" />
+          <VisuallyHidden>{job.favorite ? "Removido dos favoritos" : "Adicionado aos favoritos"}</VisuallyHidden>
         </button>
       </div>
       <Link href={`/jobs/${job.id}`} className="job-title">
         {job.title}
-        <ArrowUpRight size={18} />
+        <ArrowUpRight size={18} aria-hidden="true" />
       </Link>
       <div className="job-location">
-        <MapPin size={14} />
+        <MapPin size={14} aria-hidden="true" />
         {job.location || "Local não informado"}
         <span>·</span>
         {MODES[job.work_model]}
       </div>
       <div className="job-card-bottom">
-        <Badge>{STATES[job.application.status]}</Badge>
+        <StatusIndicator
+          status={getStatusType(job.application.status)}
+          label={STATES[job.application.status]}
+        />
         <div className="match-inline">
           <small>Opportunity Score</small>
           <Score small value={job.score} />
@@ -57,9 +83,10 @@ export function JobCard({
       </div>
       {job.classification && (
         <div className="job-context">
-          <Badge tone={job.classification === "high" ? "green" : ""}>
-            {PRIORITIES[job.classification]}
-          </Badge>
+          <StatusIndicator
+            status={getPriorityStatus(job.classification)}
+            label={PRIORITIES[job.classification]}
+          />
           <small>Cobertura: {job.coverage}%</small>
         </div>
       )}

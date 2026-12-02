@@ -3,16 +3,44 @@ import { useState } from "react";
 import { Target } from "lucide-react";
 import { Gap } from "@/lib/types";
 import {
-  Badge,
   Empty,
   ErrorBox,
   Heading,
   Loading,
   useLoad,
+  StatusIndicator,
+  VisuallyHidden,
 } from "@/components/ui";
 export default function Gaps() {
   const { data, error } = useLoad<Gap>("/gaps");
   const [filter, setFilter] = useState("all");
+
+  const getCategoryLabel = (category: string) => {
+    switch (category) {
+      case "strong":
+        return "Declarada forte";
+      case "weak":
+        return "Em desenvolvimento";
+      case "missing":
+        return "Não registrada";
+      default:
+        return category;
+    }
+  };
+
+  const getCategoryStatus = (category: string) => {
+    switch (category) {
+      case "strong":
+        return "success";
+      case "weak":
+        return "warning";
+      case "missing":
+        return "error";
+      default:
+        return "info";
+    }
+  };
+
   return (
     <>
       <Heading
@@ -26,13 +54,13 @@ export default function Gaps() {
       ) : (
         <>
           <div className="insight-banner">
-            <Target size={25} />
+            <Target size={25} aria-hidden="true" />
             <div>
               <b>Baseado em {data.sample_size} vaga(s) do seu radar.</b>
               <p>{data.scope}</p>
             </div>
           </div>
-          <div className="tabs">
+          <div className="tabs" role="tablist" aria-label="Filtrar habilidades">
             {[
               ["all", "Todas as skills"],
               ["missing", "Não registradas"],
@@ -42,6 +70,8 @@ export default function Gaps() {
             ].map(([k, v]) => (
               <button
                 key={k}
+                role="tab"
+                aria-selected={filter === k}
                 className={filter === k ? "active" : ""}
                 onClick={() => setFilter(k)}
               >
@@ -49,17 +79,20 @@ export default function Gaps() {
               </button>
             ))}
           </div>
-          <section className="panel">
+          <section className="panel" aria-labelledby="gaps-heading">
+            <h2 id="gaps-heading" className="sr-only">
+              Tabela de lacunas de carreira
+            </h2>
             {data.skills.length ? (
               <>
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>Habilidade</th>
-                        <th>Frequência na amostra</th>
-                        <th>Seu perfil</th>
-                        <th>Prioridade de estudo</th>
+                        <th scope="col">Habilidade</th>
+                        <th scope="col">Frequência na amostra</th>
+                        <th scope="col">Seu perfil</th>
+                        <th scope="col">Prioridade de estudo</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -80,7 +113,7 @@ export default function Gaps() {
                             </td>
                             <td>
                               <div className="frequency">
-                                <div className="bar-track">
+                                <div className="bar-track" role="img" aria-label={`${s.percentage}% de frequência`}>
                                   <span style={{ width: `${s.percentage}%` }} />
                                 </div>
                                 <b>{s.percentage}%</b>
@@ -90,29 +123,24 @@ export default function Gaps() {
                               </small>
                             </td>
                             <td>
-                              <Badge
-                                tone={
-                                  s.category === "strong"
-                                    ? "green"
-                                    : s.category === "missing"
-                                      ? "orange"
-                                      : ""
-                                }
-                              >
-                                {s.category === "strong"
-                                  ? "Nível declarado ≥ 3"
-                                  : s.category === "weak"
-                                    ? "Em desenvolvimento"
-                                    : "Não registrada"}
-                              </Badge>
+                              <StatusIndicator
+                                status={getCategoryStatus(s.category)}
+                                label={getCategoryLabel(s.category)}
+                              />
                             </td>
                             <td>
                               {s.high_impact ? (
-                                <Badge tone="purple">
-                                  Alto impacto na amostra
-                                </Badge>
+                                <>
+                                  <StatusIndicator
+                                    status="info"
+                                    label="Alto impacto na amostra"
+                                  />
+                                  <VisuallyHidden>
+                                    Alto impacto: habilidade ausente ou fraca em pelo menos 30% da amostra
+                                  </VisuallyHidden>
+                                </>
                               ) : (
-                                "—"
+                                <VisuallyHidden>Impacto normal</VisuallyHidden>
                               )}
                             </td>
                           </tr>
@@ -121,9 +149,10 @@ export default function Gaps() {
                   </table>
                 </div>
                 <p className="muted">
-                  Alto impacto: habilidade ausente ou fraca em pelo menos 30% da
-                  amostra. Isso mede frequência, não garante aumento de score
-                  nem contratação. Nível declarado não substitui evidências.
+                  <strong>Alto impacto:</strong> habilidade ausente ou fraca em
+                  pelo menos 30% da amostra. Isso mede frequência, não garante
+                  aumento de score nem contratação. Nível declarado não substitui
+                  evidências.
                 </p>
               </>
             ) : (

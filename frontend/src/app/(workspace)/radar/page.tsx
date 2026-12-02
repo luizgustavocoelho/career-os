@@ -40,7 +40,7 @@ export default function Radar() {
           Gerenciar fontes
         </Link>
         <Link href="/radar/new" className="button primary">
-          <Plus size={17} />
+          <Plus size={17} aria-hidden="true" />
           Adicionar vaga
         </Link>
       </Heading>
@@ -51,7 +51,7 @@ export default function Radar() {
       <div className="panel filter-panel">
         <div className="filter-main">
           <div className="input-icon">
-            <Search size={17} />
+            <Search size={17} aria-hidden="true" />
             <input
               aria-label="Buscar vagas"
               placeholder="Cargo, empresa ou palavra-chave"
@@ -72,8 +72,10 @@ export default function Radar() {
           <button
             className={`button ${expanded ? "selected" : ""}`}
             onClick={() => setExpanded(!expanded)}
+            aria-expanded={expanded}
+            aria-controls="advanced-filters"
           >
-            <ListFilter size={17} />
+            <ListFilter size={17} aria-hidden="true" />
             Filtros
           </button>
           <label className="checkbox-inline">
@@ -94,7 +96,7 @@ export default function Radar() {
           </label>
         </div>
         {expanded && (
-          <div className="form-grid filters-expanded">
+          <div id="advanced-filters" className="form-grid filters-expanded">
             <Field label="Empresa">
               <input
                 value={filters.company || ""}
@@ -197,13 +199,13 @@ export default function Radar() {
       </div>
       <ErrorBox message={error} />
       <div className="section-heading roomy">
-        <span className="muted">{data?.total || 0} oportunidade(s)</span>
+        <span className="muted" aria-live="polite">{data?.total || 0} oportunidade(s)</span>
         <span className="mini-label">SEU RADAR, SUAS ESCOLHAS</span>
       </div>
       {loading && !data ? (
         <Loading />
       ) : data?.items.length ? (
-        <div className="job-grid">
+        <div className="job-grid" role="list" aria-label="Lista de oportunidades">
           {data.items.map((j) => (
             <JobCard key={j.id} job={j} onUpdate={reload} />
           ))}
@@ -218,25 +220,27 @@ export default function Radar() {
           />
         </div>
       )}
-      <div className="pagination">
+      <nav className="pagination" aria-label="Paginação">
         <button
           className="button"
           disabled={page === 1}
           onClick={() => setPage(page - 1)}
+          aria-label="Página anterior"
         >
           Anterior
         </button>
-        <span>
+        <span aria-live="polite">
           Página {page} de {Math.max(1, Math.ceil((data?.total || 0) / 20))}
         </span>
         <button
           className="button"
           disabled={page * 20 >= (data?.total || 0)}
           onClick={() => setPage(page + 1)}
+          aria-label="Próxima página"
         >
           Próxima
         </button>
-      </div>
+      </nav>
     </>
   );
 }

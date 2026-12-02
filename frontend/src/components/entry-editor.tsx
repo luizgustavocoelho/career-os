@@ -1,7 +1,7 @@
 "use client";
 import { Plus, Trash2 } from "lucide-react";
 import { Entry } from "@/lib/types";
-import { Field } from "./ui";
+import { Field, VisuallyHidden } from "./ui";
 export function EntryEditor({
   title,
   entries,
@@ -14,9 +14,9 @@ export function EntryEditor({
   const set = (index: number, key: keyof Entry, value: string) =>
     onChange(entries.map((e, i) => (i === index ? { ...e, [key]: value } : e)));
   return (
-    <section className="panel">
+    <section className="panel" aria-labelledby={`${title.toLowerCase().replace(/\s+/g, '-')}-heading`}>
       <div className="section-heading">
-        <h3>{title}</h3>
+        <h3 id={`${title.toLowerCase().replace(/\s+/g, '-')}-heading`}>{title}</h3>
         <button
           type="button"
           className="button"
@@ -34,12 +34,12 @@ export function EntryEditor({
             ])
           }
         >
-          <Plus size={15} />
+          <Plus size={15} aria-hidden="true" />
           Adicionar
         </button>
       </div>
       {entries.length === 0 && (
-        <p className="muted">
+        <p className="muted" role="status">
           Registre informações reais. Detalhes e resultados ajudam a construir
           seu contexto.
         </p>
@@ -95,10 +95,11 @@ export function EntryEditor({
             <button
               type="button"
               className="icon-button danger"
-              aria-label="Remover registro"
+              aria-label={`Remover ${title.slice(0, -1).toLowerCase()}`}
               onClick={() => onChange(entries.filter((_, n) => n !== i))}
             >
-              <Trash2 size={17} />
+              <Trash2 size={17} aria-hidden="true" />
+              <VisuallyHidden>Remover</VisuallyHidden>
             </button>
           </div>
         </div>

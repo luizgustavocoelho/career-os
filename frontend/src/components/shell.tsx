@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { api, post } from "@/lib/api";
 import { useSession } from "./session";
-import { Loading } from "./ui";
+import { Loading, SkipLink } from "./ui";
 
 const nav = [
   { href: "/", label: "Visão geral", icon: LayoutDashboard },
@@ -56,6 +56,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const [notices, setNotices] = useState<Notice[] | null>(null);
   const [noticeError, setNoticeError] = useState("");
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
   }, [loading, user, router]);
@@ -78,6 +81,30 @@ export function Shell({ children }: { children: React.ReactNode }) {
       controller.abort();
     };
   }, [q]);
+
+  // Handle escape key to close mobile menu
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && mobile) {
+        setMobile(false);
+        mobileMenuRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [mobile]);
+
+  // Focus management for mobile menu
+  useEffect(() => {
+    if (mobile && sidebarRef.current) {
+      // Focus first focusable element in sidebar
+      const firstFocusable = sidebarRef.current.querySelector<HTMLElement>(
+        'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      firstFocusable?.focus();
+    }
+  }, [mobile]);
+
   if (loading || !user) return <Loading />;
   const toggleTheme = () => {
     const next = document.documentElement.dataset.theme !== "dark";
@@ -87,9 +114,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
   };
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${mobile ? "open" : ""}`}>
+      <SkipLink />
+      <aside
+        ref={sidebarRef}
+        className={`sidebar ${mobile ? "open" : ""}`}
+        role="navigation"
+        aria-label="Navegação principal"
+      >
         <Link href="/" className="brand">
-          <span className="brand-mark">
+          <span className="brand-mark" aria-hidden="true">
             <Dna size={24} />
           </span>
           career<span>os</span>
@@ -97,8 +130,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </Link>
         <button
           className="mobile-close icon-button"
-          aria-label="Fechar menu"
-          onClick={() => setMobile(false)}
+          aria-label="Fechar menu de navegação"
+          onClick={() => {
+            setMobile(false);
+            mobileMenuRef.current?.focus();
+          }}
         >
           <X />
         </button>
@@ -185,8 +221,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div className="main-shell">
         <header className="topbar">
           <button
+            ref={mobileMenuRef}
             className="icon-button mobile-menu"
-            aria-label="Abrir menu"
+            aria-label="Abrir menu de navegação"
             onClick={() => setMobile(true)}
           >
             <Menu />
@@ -299,7 +336,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
         </header>
-        <main className="main-content">{children}</main>
+        <main id="main-content" className="main-content" tabIndex={-1}>{children}</main>
         <footer className="footer">
           CareerOS <span>Decisões melhores. Uma oportunidade de cada vez.</span>
         </footer>

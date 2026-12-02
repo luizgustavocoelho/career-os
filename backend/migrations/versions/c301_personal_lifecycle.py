@@ -1,7 +1,7 @@
 """Add lifecycle fields without removing existing data."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "c301_personal_lifecycle"
 down_revision = "ba0170a97753"

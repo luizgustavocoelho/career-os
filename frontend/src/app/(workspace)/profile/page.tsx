@@ -103,8 +103,8 @@ function ProfileForm({
     <div className="profile-layout">
       <div className="profile-main">
         <ErrorBox message={error} />
-        {notice && <div className="notice">{notice}</div>}
-        <form onSubmit={save} className="stack">
+        {notice && <div className="notice" role="status">{notice}</div>}
+        <form onSubmit={save} className="stack" noValidate>
           <section className="panel">
             <h3>Identidade profissional</h3>
             <div className="form-grid">

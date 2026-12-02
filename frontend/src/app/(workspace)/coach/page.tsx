@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Plus, Send, Sparkles } from "lucide-react";
 import { api, post } from "@/lib/api";
 import { Advice } from "@/lib/types";
-import { Badge, ErrorBox, Heading, useLoad } from "@/components/ui";
+import { ErrorBox, Heading, useLoad, StatusIndicator, VisuallyHidden } from "@/components/ui";
 type Conversation = { id: string; title: string; job_id: string | null };
 type Message = { role: string; body: string };
 export default function Coach() {
@@ -54,13 +54,13 @@ export default function Coach() {
         title="Career Coach"
         description="Converse sobre sua busca usando seu Career DNA, evidências e histórico real."
       >
-        <Badge tone="purple">
-          <Sparkles size={13} />
-          {job ? "Contexto da vaga selecionada" : "Contexto do seu perfil"}
-        </Badge>
+        <StatusIndicator
+          status="info"
+          label={job ? "Contexto da vaga selecionada" : "Contexto do seu perfil"}
+        />
       </Heading>
       <div className="coach-layout">
-        <aside className="panel conversations">
+        <aside className="panel conversations" aria-label="Conversas anteriores">
           <button
             className="button full"
             onClick={() => {
@@ -68,7 +68,7 @@ export default function Coach() {
               setMessages([]);
             }}
           >
-            <Plus size={16} />
+            <Plus size={16} aria-hidden="true" />
             Nova conversa
           </button>
           {conv.data?.map((c) => (
@@ -86,6 +86,7 @@ export default function Coach() {
                   setError((e as Error).message);
                 }
               }}
+              aria-pressed={id === c.id}
             >
               {c.title}
             </button>
@@ -93,7 +94,7 @@ export default function Coach() {
         </aside>
         <section className="panel coach-panel">
           {status.data && !status.data.configured && (
-            <div className="notice">
+            <div className="notice" role="alert">
               O Career Coach precisa de uma chave de API. Configure
               OPENAI_API_KEY no .env da raiz, reinicie a API e autorize o uso de
               IA no Career DNA. Nenhuma resposta externa é simulada.
@@ -145,11 +146,11 @@ export default function Coach() {
               </button>
             </div>
           )}
-          <div className="chat-messages">
+          <div className="chat-messages" role="log" aria-live="polite" aria-label="Mensagens da conversa">
             {messages.length ? (
               messages.map((m, i) => (
                 <div key={i} className={`chat-message ${m.role}`}>
-                  <span className="chat-avatar">
+                  <span className="chat-avatar" aria-hidden="true">
                     {m.role === "assistant" ? <Sparkles size={17} /> : "Eu"}
                   </span>
                   <div>
@@ -162,7 +163,7 @@ export default function Coach() {
               ))
             ) : (
               <div className="coach-empty">
-                <div className="coach-symbol">
+                <div className="coach-symbol" aria-hidden="true">
                   <Sparkles size={30} />
                 </div>
                 <h2>Vamos pensar no próximo passo.</h2>
@@ -170,14 +171,14 @@ export default function Coach() {
                   Seu contexto é o ponto de partida. Suas decisões continuam
                   sendo suas.
                 </p>
-                <div className="suggestions">
+                <div className="suggestions" role="list" aria-label="Sugestões de perguntas">
                   {[
                     "O que devo fazer hoje?",
                     "Qual é meu principal gap?",
                     "Como apresentar meus projetos em uma entrevista?",
                     "Simule uma entrevista comigo, uma pergunta por vez.",
                   ].map((q) => (
-                    <button key={q} onClick={() => setInput(q)}>
+                    <button key={q} onClick={() => setInput(q)} role="listitem">
                       {q} ↗
                     </button>
                   ))}
@@ -185,7 +186,7 @@ export default function Coach() {
               </div>
             )}
             {busy && (
-              <div className="chat-message">
+              <div className="chat-message" role="status" aria-live="polite">
                 <span className="loading-dots">Consultando seu contexto…</span>
               </div>
             )}
@@ -205,7 +206,8 @@ export default function Coach() {
               className="button primary"
               disabled={busy || !input.trim() || !status.data?.configured}
             >
-              <Send size={18} />
+              <Send size={18} aria-hidden="true" />
+              <VisuallyHidden>Enviar</VisuallyHidden>
             </button>
           </form>
           <small className="muted chat-disclaimer">

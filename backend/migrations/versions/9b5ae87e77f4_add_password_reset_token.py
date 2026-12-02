@@ -4,9 +4,8 @@ Revision ID: 9b5ae87e77f4
 Revises: c0c9f428dbf3
 """
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "9b5ae87e77f4"
 down_revision = "c0c9f428dbf3"

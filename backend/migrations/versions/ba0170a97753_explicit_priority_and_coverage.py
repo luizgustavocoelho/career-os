@@ -4,9 +4,8 @@ Revision ID: ba0170a97753
 Revises: 124ce60f176e
 """
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "ba0170a97753"
 down_revision = "124ce60f176e"

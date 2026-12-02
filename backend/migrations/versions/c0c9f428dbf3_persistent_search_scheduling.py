@@ -4,9 +4,8 @@ Revision ID: c0c9f428dbf3
 Revises: c301_personal_lifecycle
 """
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "c0c9f428dbf3"
 down_revision = "c301_personal_lifecycle"

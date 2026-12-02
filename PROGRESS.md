@@ -259,6 +259,41 @@
 
 ---
 
+### EP-08 AI Gateway (Cost Control, Consent, Evaluation) ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/models.py` - Added AIQuota, AICostTable, AIEvaluation, AIKillSwitch models
+  - `backend/migrations/versions/e510fef0e8e9_add_ai_gateway_models.py` - Migration
+  - `backend/app/ai/gateway.py` - New AI Gateway service with cost control, consent, cache, quotas
+  - `backend/app/api/ai_gateway.py` - New API endpoints for quotas, cost table, kill switch, evaluations, usage stats
+  - `backend/app/main.py` - Registered ai_gateway router
+- **Endpoints**:
+  - `GET /api/ai/gateway/quotas` - List user quotas per operation kind
+  - `GET /api/ai/gateway/quotas/{kind}/{plan}` - Get specific quota
+  - `PUT /api/ai/gateway/quotas/{kind}/{plan}` - Update quota limits
+  - `GET /api/ai/gateway/cost-table` - List cost table entries (admin)
+  - `POST /api/ai/gateway/cost-table` - Create cost table entry (admin)
+  - `DELETE /api/ai/gateway/cost-table/{model_id}/{version}` - Delete cost table entry (admin)
+  - `GET /api/ai/gateway/kill-switch` - Get global kill switch status (admin)
+  - `PUT /api/ai/gateway/kill-switch` - Update global kill switch (admin)
+  - `GET /api/ai/gateway/evaluations` - List AI evaluations
+  - `POST /api/ai/gateway/evaluations` - Create evaluation test case
+  - `POST /api/ai/gateway/evaluations/{id}/run` - Run evaluation against AI gateway
+  - `DELETE /api/ai/gateway/evaluations/{id}` - Delete evaluation
+  - `GET /api/ai/gateway/usage/stats` - Get AI usage statistics (30d default)
+  - `GET /api/ai/gateway/usage/recent` - Get recent AI usage records
+- **Features**:
+  - **Cost Control**: Atomic quotas per user/operation/plan (calls + tokens), reservation before call, period reset (day/month), cost estimation from versioned cost table (USD per 1M tokens)
+  - **Consent Integration**: Verifies granular AI consent before every call (parse_resume, parse_job, analyze_match, generate_message, prepare_interview, career_coach)
+  - **Cache/Idempotency**: SHA-256 cache key from task+instruction+context+model+prompt_version+schema_version, user-isolated, deduplicates in-flight requests
+  - **Kill Switch**: Global AI disable with reason, admin-only, returns 503 with message
+  - **Evaluation Harness**: Test cases with input/expected output, supports human/automated/LLM-judge evaluators, runs through gateway, tracks latency/tokens/pass-fail/score
+  - **Usage Stats**: Per-kind and per-model breakdown, cost estimates, recent usage history
+  - **Quota Management**: Default 30 calls/day, 100k tokens/day, user-configurable within bounds
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, API keys only on server, no PII in logs, granular consent enforced, kill switch for emergency disable
+
+---
+
 ## Next Actions
-1. EP-08 AI Gateway (cost control, consent, eval)
-2. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. EP-11 UX/Accessibility (mobile, keyboard, no color-only)

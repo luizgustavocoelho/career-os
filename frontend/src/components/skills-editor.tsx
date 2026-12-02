@@ -3,7 +3,7 @@ import { useState } from "react";
 import { CheckCircle2, Plus, Trash2, Github } from "lucide-react";
 import { Skill } from "@/lib/types";
 import { api, post, put, safeUrl } from "@/lib/api";
-import { Badge, ErrorBox, Field } from "./ui";
+import { Badge, ErrorBox, Field, StatusIndicator, VisuallyHidden } from "./ui";
 export function SkillsEditor({
   skills,
   reload,
@@ -37,10 +37,10 @@ export function SkillsEditor({
     }
   }
   return (
-    <section className="panel">
+    <section className="panel" aria-labelledby="skills-heading">
       <div className="section-heading">
         <div>
-          <h3>Skills & Evidence Engine</h3>
+          <h3 id="skills-heading">Skills & Evidence Engine</h3>
           <p>Uma declaração é um começo. Evidências dão contexto.</p>
         </div>
         <Badge>{skills.length} skills</Badge>
@@ -64,7 +64,7 @@ export function SkillsEditor({
           onChange={(e) => setName(e.target.value)}
         />
         <button className="button" disabled={busy}>
-          <Plus size={16} />
+          <Plus size={16} aria-hidden="true" />
           Adicionar skill
         </button>
       </form>
@@ -74,16 +74,17 @@ export function SkillsEditor({
             <div className="skill-header">
               <div>
                 <strong>{s.name}</strong>
-                <Badge tone={s.evidence.length ? "green" : ""}>
-                  {s.evidence.length
-                    ? `${s.evidence.length} evidência(s)`
-                    : "Declarada"}
-                </Badge>
+                <StatusIndicator
+                  status={s.evidence.length ? "success" : "pending"}
+                  label={s.evidence.length ? `${s.evidence.length} evidência(s)` : "Declarada"}
+                />
               </div>
               <div className="button-row">
                 <button
                   className="text-button"
                   onClick={() => setSelected(selected === s.id ? null : s.id)}
+                  aria-expanded={selected === s.id}
+                  aria-controls={`skill-expanded-${s.id}`}
                 >
                   Editar e adicionar evidência
                 </button>
@@ -97,13 +98,14 @@ export function SkillsEditor({
                       );
                   }}
                 >
-                  <Trash2 size={15} />
+                  <Trash2 size={15} aria-hidden="true" />
+                  <VisuallyHidden>Remover {s.name}</VisuallyHidden>
                 </button>
               </div>
             </div>
             {s.evidence.map((ev) => (
               <div className="evidence-row" key={ev.id}>
-                <CheckCircle2 size={16} />
+                <CheckCircle2 size={16} aria-hidden="true" />
                 <div>
                   <b>{ev.title}</b>
                   <p>{ev.description}</p>
@@ -120,19 +122,20 @@ export function SkillsEditor({
                 </div>
                 <button
                   className="icon-button"
-                  aria-label="Remover evidência"
+                  aria-label={`Remover evidência: ${ev.title}`}
                   onClick={() =>
                     run(() =>
                       api(`/profile/evidence/${ev.id}`, { method: "DELETE" }),
                     )
                   }
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={14} aria-hidden="true" />
+                  <VisuallyHidden>Remover evidência</VisuallyHidden>
                 </button>
               </div>
             ))}
             {selected === s.id && (
-              <div className="skill-expanded">
+              <div id={`skill-expanded-${s.id}`} className="skill-expanded">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -263,7 +266,7 @@ export function SkillsEditor({
       </div>
       <details className="github-import">
         <summary>
-          <Github size={17} />
+          <Github size={17} aria-hidden="true" />
           Consultar um projeto público do GitHub
         </summary>
         <p className="muted">
@@ -291,7 +294,7 @@ export function SkillsEditor({
           </button>
         </div>
         {github && (
-          <div className="notice">
+          <div className="notice" role="status">
             <b>{github.title}</b>
             <p>{github.description}</p>
             <p>Linguagens detectadas: {github.languages.join(", ")}</p>

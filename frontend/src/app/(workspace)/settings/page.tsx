@@ -4,7 +4,7 @@ import Link from "next/link";
 import { DiagnosticsPanel } from "@/components/diagnostics";
 import { RefreshCw } from "lucide-react";
 import { api, put, dateTime, post } from "@/lib/api";
-import { Badge, ErrorBox, Field, Heading, useLoad } from "@/components/ui";
+import { ErrorBox, Field, Heading, useLoad, StatusIndicator } from "@/components/ui";
 type Source = {
   enabled: boolean;
   id: string;
@@ -188,11 +188,10 @@ export default function Settings() {
           <h3>Inteligência artificial</h3>
           {status.data && (
             <>
-              <Badge tone={status.data.configured ? "green" : "orange"}>
-                {status.data.configured
-                  ? "Provedor configurado"
-                  : "Chave não configurada"}
-              </Badge>
+              <StatusIndicator
+                status={status.data.configured ? "success" : "warning"}
+                label={status.data.configured ? "Provedor configurado" : "Chave não configurada"}
+              />
               <dl className="definition-list">
                 <dt>Modelo</dt>
                 <dd>{status.data.model}</dd>
@@ -239,54 +238,55 @@ export default function Settings() {
             <table>
               <thead>
                 <tr>
-                  <th>Tarefa</th>
-                  <th>Status</th>
-                  <th>Tentativas</th>
-                  <th>Resultado</th>
+                  <th scope="col">Tarefa</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Tentativas</th>
+                  <th scope="col">Resultado</th>
                 </tr>
               </thead>
               <tbody>
-                {tasks.data.map((t) => (
-                  <tr key={t.id}>
-                    <td>
-                      {t.kind === "sync"
-                        ? "Sincronizar vagas"
-                        : t.kind === "search"
-                          ? "Buscar oportunidades"
-                          : "Recalcular scores"}
-                    </td>
-                    <td>
-                      <Badge
-                        tone={
-                          t.status === "completed"
-                            ? "green"
-                            : t.status === "failed"
-                              ? "orange"
-                              : ""
-                        }
-                      >
-                        {
-                          (
-                            {
-                              pending: "Na fila",
-                              running: "Executando",
-                              completed: "Concluída",
-                              cancelled: "Cancelada",
-                              failed: "Falhou",
-                            } as Record<string, string>
-                          )[t.status]
-                        }
-                      </Badge>
-                    </td>
-                    <td>{t.attempts}</td>
-                    <td>
-                      {t.error ||
-                        (t.result
-                          ? `${t.result.processed} registro(s) processado(s)`
-                          : "—")}
-                    </td>
-                  </tr>
-                ))}
+                {tasks.data.map((t) => {
+                  const getStatusType = (status: string) => {
+                    switch (status) {
+                      case "completed": return "success";
+                      case "failed": return "error";
+                      case "running": return "running";
+                      case "cancelled": return "warning";
+                      default: return "pending";
+                    }
+                  };
+                  const statusLabels: Record<string, string> = {
+                    pending: "Na fila",
+                    running: "Executando",
+                    completed: "Concluída",
+                    cancelled: "Cancelada",
+                    failed: "Falhou",
+                  };
+                  return (
+                    <tr key={t.id}>
+                      <td>
+                        {t.kind === "sync"
+                          ? "Sincronizar vagas"
+                          : t.kind === "search"
+                            ? "Buscar oportunidades"
+                            : "Recalcular scores"}
+                      </td>
+                      <td>
+                        <StatusIndicator
+                          status={getStatusType(t.status)}
+                          label={statusLabels[t.status]}
+                        />
+                      </td>
+                      <td>{t.attempts}</td>
+                      <td>
+                        {t.error ||
+                          (t.result
+                            ? `${t.result.processed} registro(s) processado(s)`
+                            : "—")}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
