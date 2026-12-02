@@ -41,6 +41,9 @@ class User(Record, Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(160))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_webauthn_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class SessionToken(Owned, Base):
@@ -329,3 +332,27 @@ class EmailVerificationToken(Owned, Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class TOTPSecret(Owned, Base):
+    __tablename__ = "totp_secrets"
+    secret: Mapped[str] = mapped_column(String(64))  # base32 encoded
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+
+class WebAuthnCredential(Owned, Base):
+    __tablename__ = "webauthn_credentials"
+    credential_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    public_key: Mapped[str] = mapped_column(String(1000))  # PEM encoded
+    sign_count: Mapped[int] = mapped_column(Integer, default=0)
+    aaguid: Mapped[str | None] = mapped_column(String(36))
+    name: Mapped[str] = mapped_column(String(100))  # user-friendly name
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class BackupCode(Owned, Base):
+    __tablename__ = "backup_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint("user_id"),)

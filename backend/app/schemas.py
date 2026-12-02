@@ -275,3 +275,47 @@ class EmailVerificationConfirm(Schema):
 
 class AccountDeletionConfirm(Schema):
     password: str = Field(min_length=9, max_length=128)
+
+
+class MFASetupTOTPResponse(Schema):
+    secret: str
+    qr_code_url: str
+    backup_codes: list[str]
+
+
+class MFATOTPVerify(Schema):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class MFAWebAuthnRegisterBegin(Schema):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class MFAWebAuthnRegisterComplete(Schema):
+    id: str
+    raw_id: str
+    response: dict
+    type: str = "public-key"
+    name: str = Field(min_length=1, max_length=100)
+
+
+class MFAWebAuthnAuthenticateBegin(Schema):
+    pass
+
+
+class MFAWebAuthnAuthenticateComplete(Schema):
+    id: str
+    raw_id: str
+    response: dict
+    type: str = "public-key"
+
+
+class MFAStatus(Schema):
+    mfa_enabled: bool
+    mfa_totp_enabled: bool
+    mfa_webauthn_enabled: bool
+    backup_codes_remaining: int
+
+
+class MFADisable(Schema):
+    password: str = Field(min_length=9, max_length=128)

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import applications, auth, documents, insights, jobs, profile, searches
+from app.api import applications, auth, documents, insights, jobs, mfa, profile, searches
 from app.config import settings
 from app.db import SessionLocal
 from app.services.health import expected_revision
@@ -135,6 +135,7 @@ def health():
 
 for router in (
     auth.router,
+    mfa.router,
     profile.router,
     documents.router,
     jobs.router,
