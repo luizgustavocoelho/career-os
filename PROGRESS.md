@@ -295,5 +295,32 @@
 
 ---
 
+### EP-11 UX/Accessibility (mobile, keyboard, no color-only) ✅ COMPLETED
+- **Commit**: fd258a4
+- **Files**:
+  - `frontend/src/components/ui.tsx` - Added SkipLink, FocusTrap, VisuallyHidden, StatusIndicator components
+  - `frontend/src/components/shell.tsx` - Mobile menu focus management, escape key handler, main content id="main-content"
+  - `frontend/src/app/(workspace)/gaps/page.tsx` - StatusIndicator for skill categories, proper table scope="col", role="tablist"
+  - `frontend/src/app/(workspace)/radar/page.tsx` - aria-expanded/controls for filter button, aria-live for results count, role="list" for job grid
+  - `frontend/src/components/job-card.tsx` - StatusIndicator for status/priority, aria-pressed for favorite, VisuallyHidden for context
+  - `frontend/src/app/(workspace)/settings/page.tsx` - StatusIndicator for AI config/task status, proper th scope="col"
+  - `frontend/src/app/(workspace)/profile/page.tsx` - role="status" for notice, noValidate on form
+  - `frontend/src/components/entry-editor.tsx` - aria-labelledby for sections, VisuallyHidden for delete buttons
+  - `frontend/src/components/skills-editor.tsx` - StatusIndicator, aria-expanded/controls for expandable skill sections
+  - `frontend/src/app/(workspace)/interviews/page.tsx` - StatusIndicator, role="list", VisuallyHidden for link context
+  - `frontend/src/app/(workspace)/analytics/page.tsx` - AccessibleBars with role="img", aria-label, VisuallyHidden for data, proper table scope="col"
+  - `frontend/src/app/(workspace)/coach/page.tsx` - StatusIndicator, role="log"/aria-live for messages, aria-pressed for conversations, VisuallyHidden
+  - `frontend/src/app/globals.css` - .skip-link:focus styles for visible skip link
+- **Accessibility Features Implemented**:
+  - **Keyboard Navigation**: SkipLink ("Saltar para conteúdo principal"), FocusTrap for modals, escape key closes mobile menu, focus restoration
+  - **Screen Reader Support**: VisuallyHidden for context-only text, aria-live for dynamic content, aria-label/labelledby/controls/expanded/pressed, role attributes (log, list, img, status, navigation, tablist)
+  - **Non-Color-Dependent Indicators**: StatusIndicator replaces Badge with icons + text labels (success/running/pending/warning/info), no information conveyed by color alone
+  - **Semantic HTML**: Proper table headers with scope="col", heading hierarchy, landmarks, list roles
+  - **Mobile**: Responsive sidebar with focus management, touch-friendly targets
+- **Quality Gates**: All pass - typecheck, lint, build, E2E (2/2), backend tests (69/69), ruff check/format, alembic check
+- **Security/Privacy**: No changes to data handling, maintains user isolation, no PII in logs
+
+---
+
 ## Next Actions
-1. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. Review remaining Phase 2 epics (EP-01 through EP-03, EP-07) for completion status
