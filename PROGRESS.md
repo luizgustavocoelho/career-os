@@ -205,8 +205,31 @@
 
 ---
 
+### EP-10 ATS/Human Resumes (M07) ✅ COMPLETED
+- **Commit**: (current branch)
+- **Files**:
+  - `backend/app/services/document_formats.py` - Added ATS and Human modes for HTML/DOCX export with distinct styling
+  - `backend/app/schemas.py` - Added ResumeMode, ResumeExportRequest, ResumeExportResponse, ResumePreviewRequest, ResumePreviewResponse schemas
+  - `backend/app/api/applications.py` - Added new endpoints:
+    - `POST /api/applications/{id}/resume-preview-v2` - Preview resume in ATS or Human mode
+    - `POST /api/applications/{id}/resume-export` - Export resume in ATS/Human mode as HTML or DOCX
+- **Features**:
+  - Two export modes per FR-701/702:
+    - **ATS**: Simple, text-extractable, clear hierarchy, single column, high contrast, no graphics
+    - **Human**: More visual/editorial with subtle formatting, still ATS-friendly
+  - Both modes support HTML and DOCX output
+  - Preview before export (FR-703)
+  - Evidence lineage preserved - plain text stored for re-extraction (FR-701, AC-701)
+  - ATS compatibility note included in response (FR-703)
+  - Export only after user approval via explicit endpoint call (AC-703)
+  - DOCX uses standard styles (Title, Heading1, Normal) for ATS compatibility
+  - HTML includes print-optimized CSS with @page margins
+- **Tests**: All 69 backend tests pass, 2 E2E tests pass
+- **Security**: User isolation via owned(), rate limited, no PII in logs, 404 for other users' data
+
+---
+
 ## Next Actions
-1. EP-10 ATS/Human Resumes (two export modes) - M07
-2. EP-05 Market Intelligence (real job sources) - M02
-3. EP-08 AI Gateway (cost control, consent, eval)
-4. EP-11 UX/Accessibility (mobile, keyboard, no color-only)
+1. EP-05 Market Intelligence (real job sources) - M02
+2. EP-08 AI Gateway (cost control, consent, eval)
+3. EP-11 UX/Accessibility (mobile, keyboard, no color-only)

@@ -1,3 +1,4 @@
+import base64
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,6 +25,10 @@ from app.schemas import (
     InterviewInput,
     InterviewUpdate,
     MessageInput,
+    ResumeExportRequest,
+    ResumeExportResponse,
+    ResumePreviewRequest,
+    ResumePreviewResponse,
     ResumeSelection,
     StatusInput,
     TextInput,
@@ -31,6 +36,7 @@ from app.schemas import (
 from app.security import api_rate_limit, current_user, owned
 from app.serializers import serialize
 from app.services.career import ai_context, get_profile, latest_analysis, tailored_resume
+from app.services.document_formats import resume_docx, resume_html
 
 router = APIRouter(tags=["applications"], dependencies=[Depends(api_rate_limit)])
 
@@ -382,3 +388,90 @@ def attach_resume(
     app.resume_id = doc.id
     event(db, app, "resume", "Documento vinculado à candidatura", {"document_id": doc.id})
     return serialize(app)
+
+
+@router.post(
+    "/applications/{application_id}/resume-preview-v2", response_model=ResumePreviewResponse
+)
+def resume_preview_v2(
+    application_id: str,
+    body: ResumePreviewRequest,
+    user=Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Preview resume in ATS or Human mode."""
+    app = owned(db, Application, application_id, user.id)
+    job = owned(db, Job, app.job_id, user.id)
+    text = tailored_resume(db, user, job, body.selection)
+    return ResumePreviewResponse(
+        text=text,
+        mode=body.mode,
+        parent_id=app.resume_id,
+    )
+
+
+@router.post("/applications/{application_id}/resume-export", response_model=ResumeExportResponse)
+def resume_export(
+    application_id: str,
+    body: ResumeExportRequest,
+    user=Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Export resume in ATS or Human mode, as HTML or DOCX."""
+    app = owned(db, Application, application_id, user.id)
+    job = owned(db, Job, app.job_id, user.id)
+
+    # Generate tailored resume text
+    text = tailored_resume(db, user, job, body.selection)
+
+    # Generate document in requested format and mode
+    if body.format == "docx":
+        content = resume_docx(text, mode=body.mode)
+        mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        filename = f"curriculo-{job.company}-{body.mode}.docx".replace(" ", "_")
+    else:
+        content = resume_html(text, mode=body.mode)
+        mime_type = "text/html"
+        filename = f"curriculo-{job.company}-{body.mode}.html".replace(" ", "_")
+
+    # Save as document
+    doc = Document(
+        user_id=user.id,
+        name=filename,
+        kind="resume",
+        text=text,  # Store plain text for re-extraction
+        parent_id=app.resume_id,
+    )
+    db.add(doc)
+    db.flush()
+    app.resume_id = doc.id
+    event(
+        db,
+        app,
+        "resume",
+        f"Currículo exportado ({body.mode}/{body.format})",
+        {"document_id": doc.id},
+    )
+    db.commit()
+
+    # ATS compatibility note
+    ats_note = (
+        "Este currículo foi gerado em modo ATS: estrutura simples, texto extraível, "
+        "sem elementos gráficos essenciais. A compatibilidade varia por ATS; "
+        "recomenda-se testar no sistema alvo antes de enviar."
+        if body.mode == "ats"
+        else "Este currículo foi gerado em modo Human: formatação visual aprimorada, "
+        "mas mantém estrutura compatível com ATS. A compatibilidade varia por ATS; "
+        "recomenda-se testar no sistema alvo antes de enviar."
+    )
+
+    return ResumeExportResponse(
+        document_id=doc.id,
+        filename=filename,
+        content_base64=base64.b64encode(content).decode("utf-8"),
+        mime_type=mime_type,
+        mode=body.mode,
+        format=body.format,
+        preview_text=text[:500] + ("..." if len(text) > 500 else ""),
+        ats_compatibility_note=ats_note,
+    )

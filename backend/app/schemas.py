@@ -548,6 +548,41 @@ class ResumeSelection(Schema):
     projects: list[int] | None = Field(default=None, max_length=80)
 
 
+class ResumeMode(str):
+    ATS = "ats"
+    HUMAN = "human"
+
+
+class ResumeExportRequest(Schema):
+    application_id: str
+    mode: Literal["ats", "human"] = "ats"
+    format: Literal["html", "docx"] = "docx"
+    selection: ResumeSelection | None = None
+
+
+class ResumeExportResponse(Schema):
+    document_id: str
+    filename: str
+    content_base64: str
+    mime_type: str
+    mode: str
+    format: str
+    preview_text: str
+    ats_compatibility_note: str
+
+
+class ResumePreviewRequest(Schema):
+    application_id: str
+    mode: Literal["ats", "human"] = "ats"
+    selection: ResumeSelection | None = None
+
+
+class ResumePreviewResponse(Schema):
+    text: str
+    mode: str
+    parent_id: str | None
+
+
 class PasswordResetRequest(Schema):
     email: EmailStr
 
