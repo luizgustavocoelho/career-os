@@ -60,6 +60,29 @@ def create(
     return {**serialize(job), "created": created, "analysis": analysis.result}
 
 
+@router.post("/jobs/{job_id}/apply", status_code=201)
+def apply(job_id: str, user=Depends(current_user), db: Session = Depends(get_db, scope="function")):
+    """Create an application for the authenticated user to a job."""
+    job = owned(db, Job, job_id, user.id)
+
+    # Check if application already exists (unique constraint will catch this too)
+    existing = db.scalar(
+        select(Application).where(Application.job_id == job.id, Application.user_id == user.id)
+    )
+    if existing:
+        from fastapi import HTTPException
+
+        raise HTTPException(409, "Candidatura já existe para esta vaga.")
+
+    from app.domain.pipeline import event
+
+    app = Application(user_id=user.id, job_id=job.id, status="discovered")
+    db.add(app)
+    db.flush()
+    event(db, app, "discovered", "Candidatura criada")
+    return serialize(app)
+
+
 @router.get("/jobs")
 def listing(
     q: str = "",

@@ -804,6 +804,13 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client_factory):
     import concurrent.futures
 
     from app.config import settings
+    from app.db import SessionLocal
+    from app.models import RateLimit
+
+    # Clear rate limits before test
+    with SessionLocal() as db:
+        db.execute(RateLimit.__table__.delete())
+        db.commit()
 
     # Set limit to 3 (to account for any existing users from other tests)
     cfg = settings()

@@ -47,6 +47,14 @@ def client(database):
 
 
 def account(client, email="candidate@example.com"):
+    # Clear rate limits to avoid 429 errors in tests
+    from app.db import SessionLocal
+    from app.models import RateLimit
+
+    with SessionLocal() as db:
+        db.execute(RateLimit.__table__.delete())
+        db.commit()
+
     r = client.post(
         "/api/auth/register",
         json={"name": "Candidato de teste", "email": email, "password": "testing-password-123!"},

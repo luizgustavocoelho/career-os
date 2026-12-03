@@ -86,6 +86,36 @@ def update_consent(
     )
 
 
+def grant_ai_consent(db: Session, user_id: str, kind: str, granted: bool) -> AIConsent:
+    """Grant or revoke AI consent for a specific user and operation kind.
+    Used by tests and internal services to manage consent programmatically."""
+    if kind not in AI_KINDS:
+        raise ValueError(f"Invalid AI operation kind: {kind}")
+
+    consent = db.scalar(
+        select(AIConsent).where(AIConsent.user_id == user_id, AIConsent.kind == kind)
+    )
+
+    if granted:
+        if consent:
+            consent.granted = True
+            consent.granted_at = now()
+            consent.revoked_at = None
+        else:
+            consent = AIConsent(user_id=user_id, kind=kind, granted=True, granted_at=now())
+            db.add(consent)
+    else:
+        if consent:
+            consent.granted = False
+            consent.revoked_at = now()
+        else:
+            consent = AIConsent(user_id=user_id, kind=kind, granted=False, revoked_at=now())
+            db.add(consent)
+
+    db.flush()
+    return consent
+
+
 def check_ai_consent(db: Session, user_id: str, kind: str) -> bool:
     """Check if user has granted consent for a specific AI operation.
     Explicit revocation (consent record with granted=False) takes precedence over global flag."""
