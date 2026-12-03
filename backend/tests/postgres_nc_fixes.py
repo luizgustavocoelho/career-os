@@ -103,6 +103,7 @@ def clean_user(pg_client):
     # Clear rate limits before creating user
     with SessionLocal() as db:
         from app.models import RateLimit
+
         db.execute(RateLimit.__table__.delete())
         db.commit()
 
