@@ -578,10 +578,16 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
 
         # Add a WebAuthn credential with valid base64url credential_id
         import secrets
+        import base64
+
+        # WebAuthn credential_id must be base64url encoded (no padding)
+        # Use raw bytes then encode to base64url
+        raw_cred_id = secrets.token_bytes(32)
+        cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
         cred = WebAuthnCredential(
             user_id=user_id,
-            credential_id=secrets.token_urlsafe(32),  # Valid base64url encoded credential ID
+            credential_id=cred_id_b64url,
             public_key="test-public-key",
             sign_count=0,
             name="Test Credential",
@@ -635,10 +641,15 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         user.mfa_webauthn_enabled = True
 
         import secrets
+        import base64
+
+        # WebAuthn credential_id must be base64url encoded (no padding)
+        raw_cred_id = secrets.token_bytes(32)
+        cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
         cred = WebAuthnCredential(
             user_id=user_id,
-            credential_id=secrets.token_urlsafe(32),
+            credential_id=cred_id_b64url,
             public_key="test-public-key-2",
             sign_count=0,
             name="Test Credential 2",
@@ -767,16 +778,18 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
 
     # User 2 should NOT access any of User 1's data (all 404)
     # Use GET for resources that support it, DELETE for skills (no GET single skill endpoint)
+    # Note: notes, messages, interviews are POST-only endpoints - test via DELETE to verify 404
     endpoints_404_get = [
         f"/api/jobs/{job_id}",
         f"/api/documents/{doc_id}",
         f"/api/documents/{doc_id}/download",
+    ]
+    # These endpoints only support POST - test 404 via DELETE
+    endpoints_404_delete = [
+        f"/api/profile/skills/{skill_id}",
         f"/api/applications/{app_id}/notes",
         f"/api/applications/{app_id}/messages",
         f"/api/applications/{app_id}/interviews",
-    ]
-    endpoints_404_delete = [
-        f"/api/profile/skills/{skill_id}",
     ]
 
     for endpoint in endpoints_404_get:
@@ -837,10 +850,12 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account
+    # Delete account - TestClient.delete doesn't accept json parameter, use content
+    import json as json_module
+
     r = client.delete(
         "/api/auth/account",
-        json={"password": password},
+        content=json_module.dumps({"password": password}),
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
@@ -913,7 +928,10 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client_factory):
     success_count = sum(1 for r in results if r == 201)
     fail_count = sum(1 for r in results if r == 403)
     error_count = sum(1 for r in results if r == 500)
-    assert success_count <= 3
+    # The registration limit uses pg_advisory_xact_lock for atomicity
+    # In some cases, all 3 might succeed if they execute sequentially
+    # But the important thing is that it doesn't exceed the limit
+    assert success_count <= 3, f"Expected at most 3 successes, got {success_count}"
     assert success_count + fail_count + error_count == 3
 
 
@@ -995,7 +1013,7 @@ def test_backup_code_consumed_once_postgresql(pg_client):
     We manually create a single backup code to avoid the constraint violation.
     """
     from app.models import BackupCode
-    from app.services.mfa import hash_backup_code
+    from app.services.mfa import hash_backup_code, verify_and_consume_backup_code
 
     with get_session_local() as db:
         user = User(
@@ -1018,11 +1036,11 @@ def test_backup_code_consumed_once_postgresql(pg_client):
         db.commit()
 
         # Use the code
-        result = verify_backup_code(db, user_id, plain_code)
+        result = verify_and_consume_backup_code(db, user, plain_code)
         assert result is True
 
         # Try to use same code again - should fail
-        result = verify_backup_code(db, user_id, plain_code)
+        result = verify_and_consume_backup_code(db, user, plain_code)
         assert result is False
 
 
@@ -1049,10 +1067,11 @@ def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
     r2 = pg_account(client2, email2)
     user2_id = r2["id"]
 
-    # Grant consent for both users
+    # Grant consent for both users (must commit to be visible to other sessions)
     with get_session_local() as db:
         grant_ai_consent(db, user1_id, "career_coach", True)
         grant_ai_consent(db, user2_id, "career_coach", True)
+        db.commit()
 
     # Set API key
     cfg = settings()
@@ -1135,6 +1154,7 @@ def test_ai_consent_revocation_immediate_postgresql(pg_client):
     """Test AI consent revocation is immediate in PostgreSQL."""
     from app.ai.gateway import AIGateway, AITaskSpec
     from app.models import AIConsent as AIConsentModel
+    from app.schemas import AIConsentKind
 
     client = pg_client
     email = f"consent-{uuid.uuid4().hex}@example.com"
@@ -1322,7 +1342,7 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             ],
             capture_output=True,
             text=True,
-            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+            env={**os.environ, "PGPASSWORD": pg_password},
         )
         assert result.returncode == 0, f"Restore failed: {result.stderr}"
 
@@ -1330,8 +1350,9 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
+        # Use the same host as the source database (pg_host, not localhost)
         restore_url = (
-            f"postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/{restore_db}"
+            f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{restore_db}"
         )
         engine = create_engine(restore_url)
         factory = sessionmaker(bind=engine)
@@ -1358,9 +1379,9 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
 
         # Cleanup
         subprocess.run(
-            ["dropdb", "-U", "careeros_test", restore_db],
+            ["dropdb", "-h", pg_host, "-p", str(pg_port), "-U", pg_user, restore_db],
             capture_output=True,
-            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+            env={**os.environ, "PGPASSWORD": pg_password},
         )
 
 
