@@ -125,11 +125,11 @@
 |---|---|---|---|---|
 | Development (local) | SQLite | Mock/Optional | File log | ✅ Testado |
 | CI (GitHub Actions) | SQLite | Mock | File log | ✅ Testado |
-| E2E (Playwright) | SQLite | Mock | File log | ✅ 4 passing |
-| **PostgreSQL (Staging)** | **PostgreSQL 18** | **Real (se configurado)** | **SendGrid** | **⏳ Pendente** |
+| E2E (Playwright) | SQLite | Mock | File log | ✅ 4 passing (real Chromium browser) |
+| **PostgreSQL (Staging)** | **PostgreSQL 18** | **Real (se configurado)** | **SendGrid** | **❌ NÃO EXECUTADO** |
 | **Production** | **PostgreSQL 18** | **Real** | **SendGrid** | **⏳ Não implantado** |
 
-> **Nota**: Validação PostgreSQL pendente por falta de ambiente PostgreSQL no CI/local atual. Migrações testadas com `alembic check` e `batch_alter_table()` compatível. Deploy em produção requer PostgreSQL provisionado.
+> **IMPORTANTE**: Validação PostgreSQL **não foi realizada** — ambiente atual não possui PostgreSQL (sem Docker, sem psql nativo). A migração `09f71a2e4ca7` usa `op.batch_alter_table()` para compatibilidade cross-database e passou em `alembic check`, mas execução real em PostgreSQL é **requisito explícito do Master Prompt** ("validar os fluxos reais em PostgreSQL"). Para validar: provisionar PostgreSQL 18+, rodar `alembic upgrade head`, executar suite completa de testes (backend + E2E) contra banco PostgreSQL.
 
 ---
 
@@ -168,13 +168,13 @@
 | Item | Status | Observação |
 |---|---|---|
 | Todos NCs resolvidos (001-019) | ✅ | 19/19 |
-| Backend tests passando | ✅ | 78/78 |
+| Backend tests passando | ✅ | 78/78 (SQLite in-memory) |
 | Frontend quality gates | ✅ | typecheck, lint, build |
-| E2E tests core passing | ✅ | 4/4 (career-flow, register, radar×2) |
+| E2E tests core passing | ✅ | 4/4 (career-flow, register, radar×2) — **real browser** |
 | E2E comprehensive coverage | ✅ | 15 fluxos documentados (19 skipped com razões) |
 | Documentação atualizada | ✅ | PROGRESS, SECURITY, DEPLOYMENT, AI, TRACEABILITY |
 | Matriz de rastreabilidade | ✅ | Este arquivo |
-| PostgreSQL validation | ⏳ | Requer ambiente PostgreSQL |
+| **PostgreSQL validation** | **❌ NÃO EXECUTADO** | **Requisito do Master Prompt** — requer PostgreSQL 18+ provisionado |
 | Production config validated | ✅ | validate_production() enforces all |
 | No personal data/secrets in repo | ✅ | Verificado |
 | No merge to main | ✅ | Branch feat/saas-foundation |

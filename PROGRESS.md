@@ -498,25 +498,25 @@
 ---
 
 ## Quality Gates Status (RC3)
-- ✅ Backend tests: 78 passing (all NC-001 to NC-019 fixes verified)
+- ✅ Backend tests: 78 passing (all NC-001 to NC-019 fixes verified) — **SQLite in-memory**
 - ✅ Frontend typecheck: passing
 - ✅ Frontend lint: passing (1 warning in E2E test file - unused param prefixed)
 - ✅ Frontend build: passing
 - ✅ Backend ruff check: passing
 - ✅ Backend ruff format: passing
 - ✅ Alembic check: passing
-- ✅ Playwright E2E: 4 tests passing (career-flow, register/login, radar create-and-run ×2), 19 skipped with documented reasons
+- ✅ Playwright E2E: 4 tests passing (career-flow, register/login, radar create-and-run ×2), 19 skipped with documented reasons — **real browser (Chromium) against live API+frontend**
 - ✅ requirements.lock: in sync
-- ⚠️ **PostgreSQL validation: PENDING** - requires PostgreSQL environment (not available in current CI)
-- ⚠️ **Documentation updates: PENDING** - SECURITY.md, DEPLOYMENT.md, AI.md, traceability matrix need updates for NC-011 to NC-019
+- ⚠️ **PostgreSQL validation: NOT PERFORMED** — No PostgreSQL environment available (no Docker, no native psql). Migration `09f71a2e4ca7` uses `op.batch_alter_table()` for cross-database compatibility. Requires provisioned PostgreSQL 18+ for validation.
+- ✅ **Documentation updates: COMPLETED** — SECURITY.md, DEPLOYMENT.md, AI.md, TRACEABILITY_MATRIX.md updated for NC-011 to NC-019
 
 ---
 
 ## Next Actions
-1. Update SECURITY.md, DEPLOYMENT.md, AI.md with NC-011 to NC-019 fixes
-2. Create traceability matrix linking requirements → implementation → tests
-3. Validate all flows in PostgreSQL environment (when available)
+1. ~~Update SECURITY.md, DEPLOYMENT.md, AI.md with NC-011 to NC-019 fixes~~ ✅ DONE (commit 674db34)
+2. ~~Create traceability matrix linking requirements → implementation → tests~~ ✅ DONE (TRACEABILITY_MATRIX.md)
+3. **Validate all flows in PostgreSQL environment** — REQUIRES: PostgreSQL 18+ instance (local Docker, managed service, or CI runner). Current environment lacks PostgreSQL. Migration `09f71a2e4ca7` tested with `alembic check` only.
 4. Review remaining Phase 1 priorities (EP-01 Identity/SaaS Accounts, EP-02 Privacy/Data, EP-03 Staging/Operations) for completion status
 5. All Phase 2 (F1) epics now complete: EP-04, EP-05, EP-06, EP-07, EP-08, EP-09, EP-10, EP-11
 6. Consider moving to Phase 3 (F2 - Closed Beta) preparation
-7. **RC3 Ready pending**: PostgreSQL validation + documentation updates
+7. **RC3 Ready pending**: PostgreSQL validation (explicit requirement from Master Prompt)
