@@ -919,12 +919,11 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account - TestClient.delete uses content= for body
-    import json as json_module
-
-    r = client.delete(
+    # Delete account - TestClient.delete doesn't accept json/content; use request()
+    r = client.request(
+        "DELETE",
         "/api/auth/account",
-        content=json_module.dumps({"password": password}),
+        json={"password": password},
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
