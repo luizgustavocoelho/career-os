@@ -158,12 +158,23 @@ def verify_webauthn_registration(
 def create_webauthn_authentication_options(db: Session, user: User) -> dict:
     """Cria opções de autenticação WebAuthn."""
     import logging
+    import sys
     import traceback
 
     log = logging.getLogger("careeros")
+
+    # Also print to stderr for CI visibility
+    def debug_print(msg):
+        print(f"[MFA DEBUG] {msg}", file=sys.stderr, flush=True)
+
     cfg = settings()
     credentials = db.query(WebAuthnCredential).filter(WebAuthnCredential.user_id == user.id).all()
-    log.debug("Found %d WebAuthn credentials for user %s", len(credentials), user.id)
+    debug_print(f"Found {len(credentials)} WebAuthn credentials for user {user.id}")
+    log.info(
+        "create_webauthn_authentication_options: Found %d WebAuthn credentials for user %s",
+        len(credentials),
+        user.id,
+    )
     # WebAuthn library expects credential_id as bytes, but we store as base64url string
     # PublicKeyCredentialDescriptor defaults type to PublicKeyCredentialType.PUBLIC_KEY
     allow_credentials = []
@@ -171,24 +182,51 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
         try:
             # Decode base64url (add padding if needed)
             cred_id_b64 = c.credential_id + "=" * (-len(c.credential_id) % 4)
+            debug_print(f"Decoding credential_id: {c.credential_id} (len={len(c.credential_id)})")
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
+            debug_print(f"Decoded to {len(cred_id_bytes)} bytes: {cred_id_bytes!r}")
+            log.info(
+                "create_webauthn_authentication_options: Decoded credential_id %s to %d bytes",
+                c.credential_id,
+                len(cred_id_bytes),
+            )
             # Use default type (PublicKeyCredentialType.PUBLIC_KEY) by omitting the parameter
-            allow_credentials.append(PublicKeyCredentialDescriptor(id=cred_id_bytes))
-            log.debug("Added credential descriptor for %s", c.credential_id)
+            desc = PublicKeyCredentialDescriptor(id=cred_id_bytes)
+            debug_print(f"Created descriptor: {desc}")
+            log.info("create_webauthn_authentication_options: Created descriptor %s", desc)
+            allow_credentials.append(desc)
         except Exception as e:
             # Log and skip invalid credential_ids
-            log.warning("Failed to process WebAuthn credential %s: %s", c.credential_id, e)
+            debug_print(f"Failed to process WebAuthn credential {c.credential_id}: {e}")
+            log.warning(
+                "create_webauthn_authentication_options: Failed to process WebAuthn credential %s: %s",
+                c.credential_id,
+                e,
+            )
             pass
 
+    debug_print(
+        f"Calling generate_authentication_options with {len(allow_credentials)} credentials"
+    )
+    log.info(
+        "create_webauthn_authentication_options: Calling generate_authentication_options with %d credentials",
+        len(allow_credentials),
+    )
     try:
         options = generate_authentication_options(
             rp_id=cfg.webauthn_rp_id or "localhost",
             allow_credentials=allow_credentials if allow_credentials else None,
             user_verification=UserVerificationRequirement.REQUIRED,
         )
-        log.debug("Generated authentication options successfully")
+        debug_print("Generated authentication options successfully")
+        log.info(
+            "create_webauthn_authentication_options: Generated authentication options successfully"
+        )
     except UnboundLocalError as e:
         # Re-raise with more context for debugging
+        debug_print(f"UnboundLocalError in generate_authentication_options: {e}")
+        debug_print(f"allow_credentials: {allow_credentials}")
+        debug_print(f"Traceback: {traceback.format_exc()}")
         log.error(
             "UnboundLocalError in generate_authentication_options: %s\nallow_credentials=%s\nTraceback:\n%s",
             e,
@@ -197,6 +235,8 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
         )
         raise
     except Exception as e:
+        debug_print(f"Error in generate_authentication_options: {e}")
+        debug_print(f"Traceback: {traceback.format_exc()}")
         log.error(
             "Error in generate_authentication_options: %s\nTraceback:\n%s",
             e,
@@ -204,11 +244,16 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
         )
         raise
 
+    debug_print("Calling options_to_json")
+    log.info("create_webauthn_authentication_options: Calling options_to_json")
     try:
         result = options_to_json(options)
-        log.debug("Converted options to JSON successfully")
+        debug_print("Converted options to JSON successfully")
+        log.info("create_webauthn_authentication_options: Converted options to JSON successfully")
         return result
     except UnboundLocalError as e:
+        debug_print(f"UnboundLocalError in options_to_json: {e}")
+        debug_print(f"Traceback: {traceback.format_exc()}")
         log.error(
             "UnboundLocalError in options_to_json: %s\nTraceback:\n%s",
             e,
@@ -216,6 +261,8 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
         )
         raise
     except Exception as e:
+        debug_print(f"Error in options_to_json: {e}")
+        debug_print(f"Traceback: {traceback.format_exc()}")
         log.error(
             "Error in options_to_json: %s\nTraceback:\n%s",
             e,
