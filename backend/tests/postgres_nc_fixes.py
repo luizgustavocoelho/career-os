@@ -17,8 +17,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -1470,17 +1468,8 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         )
         assert result.returncode == 0, f"Createdb failed: {result.stderr}"
 
-        # Run migrations on restore database to create schema before pg_restore
-        # This ensures tables exist for pg_restore to populate
-
-        restore_url_for_alembic = (
-            f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{restore_db}"
-        )
-        alembic_cfg = Config("alembic.ini")
-        alembic_cfg.set_main_option("sqlalchemy.url", restore_url_for_alembic)
-        command.upgrade(alembic_cfg, "head")
-
-        # Restore
+        # Restore with --clean --if-exists to handle existing tables from alembic
+        # Use --no-owner --no-privileges to avoid permission issues
         result = subprocess.run(
             [
                 "pg_restore",
@@ -1492,6 +1481,10 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
                 pg_user,
                 "-d",
                 restore_db,
+                "--clean",
+                "--if-exists",
+                "--no-owner",
+                "--no-privileges",
                 str(backup_file),
             ],
             capture_output=True,
