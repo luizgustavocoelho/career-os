@@ -1,10 +1,10 @@
 import json
-import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+from app.api.auth import _get_and_remove_mfa_login_challenge, _store_mfa_login_challenge
 from app.db import get_db
 from app.models import TOTPSecret, User
 from app.schemas import (
@@ -18,11 +18,9 @@ from app.schemas import (
     MFAWebAuthnRegisterComplete,
 )
 from app.security import (
-    COOKIE,
     check_password,
     create_session,
     current_user,
-    digest,
     now,
     throttle,
 )
@@ -244,11 +242,14 @@ def webauthn_login_begin(
     )
 
     # Get challenge_token from request body or header
-    challenge_token = body.challenge_token if hasattr(body, 'challenge_token') and body.challenge_token else None
+    challenge_token = (
+        body.challenge_token if hasattr(body, "challenge_token") and body.challenge_token else None
+    )
     # Also check for challenge_token in request body as dict
     if not challenge_token:
         # Try to get from request body directly
         import json
+
         try:
             body_bytes = request.body()
             if body_bytes:

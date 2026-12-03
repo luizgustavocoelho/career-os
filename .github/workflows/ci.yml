@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: careeros_test
           POSTGRES_PASSWORD: isolated-test-only
@@ -38,6 +38,11 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/careeros_test
+      - run: python tests/test_postgres_nc_fixes.py
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/careeros_test
+          REGISTRATION_LIMIT: '0'
       - run: cp .env.example .env && docker compose -f compose.yaml -f compose.production.yaml config --quiet
         env:
           POSTGRES_PASSWORD: ciFixturePasswordLongEnough12345

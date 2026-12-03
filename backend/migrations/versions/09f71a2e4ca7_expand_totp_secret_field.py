@@ -3,12 +3,13 @@
 Revision ID: 09f71a2e4ca7
 Revises: e510fef0e8e9
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = '09f71a2e4ca7'
-down_revision = 'e510fef0e8e9'
+revision = "09f71a2e4ca7"
+down_revision = "e510fef0e8e9"
 branch_labels = None
 depends_on = None
 

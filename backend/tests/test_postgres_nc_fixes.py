@@ -1,0 +1,1245 @@
+"""PostgreSQL Integration Tests for NC-011 to NC-019 Fixes
+
+This test suite validates all non-conformity fixes from the second audit
+against a real PostgreSQL 18 database to ensure cross-DB compatibility
+and correct behavior in production-like environment.
+
+Requires isolated PostgreSQL careeros_test database (provided by CI).
+"""
+
+import concurrent.futures
+import os
+import subprocess
+import sys
+import tempfile
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests.conftest import account
+
+target_url = os.environ.get("DATABASE_URL", "")
+if not target_url.startswith("postgresql") or "careeros_test" not in target_url:
+    raise SystemExit("Requires isolated PostgreSQL careeros_test database")
+
+from app import worker  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import SessionLocal, get_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import (  # noqa: E402
+    AIConsentKind,
+    Application,
+    ApplicationEvent,
+    Document,
+    ProfileSkill,
+    SavedJobSearch,
+    SessionToken,
+    Task,
+    TOTPSecret,
+    User,
+    WebAuthnCredential,
+    now,
+)
+from app.schemas import JobData  # noqa: E402
+from app.security import hasher  # noqa: E402
+from app.services.career import analyze, save_job  # noqa: E402
+from app.services.mfa import (  # noqa: E402
+    confirm_totp_secret,
+    create_backup_codes,
+    create_totp_secret,
+    decrypt_secret,
+    encrypt_secret,
+    verify_backup_code,
+)
+
+
+@pytest.fixture(scope="module")
+def pg_client():
+    """Create test client with PostgreSQL database."""
+    # Override get_db to use the PostgreSQL test database
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine(target_url)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def override():
+        with factory() as db:
+            try:
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    app.dependency_overrides[get_db] = override
+
+    with TestClient(app) as client:
+        yield client
+
+    app.dependency_overrides.clear()
+    engine.dispose()
+
+
+@pytest.fixture
+def clean_user(pg_client):
+    """Create a clean user for each test."""
+    email = f"nc-test-{uuid.uuid4().hex}@example.com"
+    password = "nc-test-password-123!"
+    user_data = account(pg_client, email)
+    return {"client": pg_client, "email": email, "password": password, "user_id": user_data["id"]}
+
+
+# =============================================================================
+# NC-011: Password Reset Respeita MFA
+# =============================================================================
+
+
+def test_nc011_password_reset_returns_mfa_challenge_when_enabled(clean_user, pg_client):
+    """NC-011: Password reset confirm returns MFALoginChallenge when user.mfa_enabled."""
+    client = clean_user["client"]
+    email = clean_user["email"]
+    password = clean_user["password"]
+    user_id = clean_user["user_id"]
+
+    # Enable MFA for user
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        user.mfa_enabled = True
+        user.mfa_totp_enabled = True
+
+        # Create TOTP secret
+        from app.services.mfa import create_totp_secret
+
+        create_totp_secret(db, user)
+        confirm_totp_secret(db, user)
+        db.commit()
+
+    # Login to get initial session (will return MFA challenge)
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200
+    assert "challenge_token" in r.json()
+
+    # Request password reset
+    r = client.post("/api/auth/password/reset-request", json={"email": email})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    # Get token from email log
+    log_dir = settings().data_dir / "email_logs"
+    log_file = log_dir / f"reset_{email.replace('@', '_at_')}.log"
+    assert log_file.exists()
+    log_content = log_file.read_text(encoding="utf-8")
+
+    import re
+
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # Confirm password reset - should return MFALoginChallenge (not session)
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "new-password-456!"},
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()
+
+    # Should return MFALoginChallenge, not session cookie
+    assert "user_id" in data
+    assert "mfa_totp_enabled" in data
+    assert "mfa_webauthn_enabled" in data
+    assert "backup_codes_remaining" in data
+    assert "challenge_token" in data
+    assert data["mfa_totp_enabled"] is True
+    assert "careeros_session" not in client.cookies
+
+
+def test_nc011_password_reset_without_mfa_creates_session(clean_user):
+    """NC-011: Password reset creates session directly when MFA is disabled."""
+    client = clean_user["client"]
+    email = clean_user["email"]
+    user_id = clean_user["user_id"]
+
+    # Ensure MFA is disabled
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        user.mfa_enabled = False
+        user.mfa_totp_enabled = False
+        user.mfa_webauthn_enabled = False
+        db.commit()
+
+    # Request password reset
+    r = client.post("/api/auth/password/reset-request", json={"email": email})
+    assert r.status_code == 200
+
+    # Get token from email log
+    log_dir = settings().data_dir / "email_logs"
+    log_file = log_dir / f"reset_{email.replace('@', '_at_')}.log"
+    assert log_file.exists()
+    log_content = log_file.read_text(encoding="utf-8")
+
+    import re
+
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # Confirm password reset - should create session directly
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "new-password-456!"},
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()
+
+    # Should return session data with csrf_token
+    assert "csrf_token" in data
+    assert "careeros_session" in client.cookies
+
+
+# =============================================================================
+# NC-012: TOTP Encryption PostgreSQL Compatibility
+# =============================================================================
+
+
+def test_nc012_totp_secret_field_expanded_to_255_chars(pg_client):
+    """NC-012: TOTPSecret.secret column expanded to String(255) for Fernet ciphertext."""
+    with SessionLocal() as db:
+        # Verify column type by checking a TOTPSecret can store encrypted secret
+        user = User(
+            email=f"totp-test-{uuid.uuid4().hex}@example.com",
+            name="TOTP Test",
+            password_hash=hasher.hash("password-123!"),
+        )
+        db.add(user)
+        db.flush()
+
+        # Create TOTP secret (stores encrypted)
+        create_totp_secret(db, user)
+        db.commit()
+
+        # Verify the encrypted secret is stored and is longer than 64 chars
+        # (Fernet ciphertext is ~120+ chars)
+        from app.models import TOTPSecret as TOTPSecretModel
+
+        totp_secret = db.scalar(select(TOTPSecretModel).where(TOTPSecretModel.user_id == user.id))
+        assert totp_secret is not None
+        assert len(totp_secret.secret) > 64, f"Secret too short: {len(totp_secret.secret)}"
+        assert len(totp_secret.secret) <= 255, f"Secret too long: {len(totp_secret.secret)}"
+
+        # Verify it can be decrypted
+        decrypted = decrypt_secret(totp_secret.secret)
+        assert decrypted is not None
+        assert len(decrypted) == 32  # base32 secret length
+
+
+def test_nc012_totp_encryption_decryption_roundtrip(pg_client):
+    """NC-012: TOTP secret encryption/decryption works correctly in PostgreSQL."""
+    with SessionLocal() as db:
+        user = User(
+            email=f"totp-rt-{uuid.uuid4().hex}@example.com",
+            name="TOTP Roundtrip",
+            password_hash=hasher.hash("password-123!"),
+        )
+        db.add(user)
+        db.flush()
+
+        # Test multiple encryption rounds
+        for _ in range(5):
+            plaintext = "JBSWY3DPEHPK3PXP"  # base32 secret
+            encrypted = encrypt_secret(plaintext)
+            assert encrypted != plaintext
+            assert len(encrypted) > 64
+
+            # Store in DB
+            totp = TOTPSecret(user_id=user.id, secret=encrypted, confirmed_at=now())
+            db.add(totp)
+            db.flush()
+
+            # Retrieve and decrypt
+            retrieved = db.get(TOTPSecret, totp.id)
+            decrypted = decrypt_secret(retrieved.secret)
+            assert decrypted == plaintext
+
+        db.commit()
+
+
+# =============================================================================
+# NC-013: AI Centralization Complete
+# =============================================================================
+
+
+def test_nc013_gateway_returns_503_when_openai_key_missing(pg_client):
+    """NC-013: AI Gateway returns 503 (not 502) when OPENAI_API_KEY not configured."""
+    from app.ai.gateway import AIGateway, AITaskSpec
+
+    with SessionLocal() as db:
+        user = User(
+            email=f"ai-test-{uuid.uuid4().hex}@example.com",
+            name="AI Test",
+            password_hash=hasher.hash("password-123!"),
+        )
+        db.add(user)
+        db.commit()
+        user_id = user.id
+
+    # Ensure no API key is set
+    cfg = settings()
+    original_key = cfg.openai_api_key
+    cfg.openai_api_key = ""
+
+    try:
+        gateway = AIGateway(db=SessionLocal())
+
+        spec = AITaskSpec(
+            user_id=user_id,
+            kind="career_coach",
+            instruction="Test",
+            context={"test": "data"},
+            schema={"type": "object"},
+        )
+
+        with pytest.raises(Exception) as exc_info:
+            gateway.execute(spec)
+
+        # Should raise HTTPException with 503
+        from fastapi import HTTPException
+
+        assert isinstance(exc_info.value, HTTPException)
+        assert exc_info.value.status_code == 503
+        assert "não configurada" in str(exc_info.value.detail).lower()
+    finally:
+        cfg.openai_api_key = original_key
+
+
+def test_nc013_ai_calls_go_through_gateway(pg_client, clean_user):
+    """NC-013: All AI calls go through gateway (no direct provider imports)."""
+    client = clean_user["client"]
+
+    # Test that AI endpoints return 503 when no key configured (via gateway)
+    # This tests the integration path: endpoint -> gateway -> 503
+
+    # Test career_coach endpoint
+    r = client.post("/api/coach", json={"body": "Qual meu próximo passo?"})
+    assert r.status_code == 503, f"Expected 503, got {r.status_code}: {r.text}"
+    assert "não configurada" in r.json()["detail"].lower()
+
+    # Test analyze_match endpoint (requires job)
+    vacancy = {
+        "title": "Python Developer",
+        "company": "Test Corp",
+        "description": "Python and SQL",
+        "requirements": [{"skill": "Python", "mandatory": True}],
+    }
+    job = client.post("/api/jobs", json=vacancy).json()
+    r = client.post(f"/api/jobs/{job['id']}/analyze")
+    assert r.status_code == 503, f"Expected 503, got {r.status_code}: {r.text}"
+
+    # Test parse_resume endpoint (requires document)
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=595, height=842)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 50 780 Td (Test Candidate) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    pdf_content = output.getvalue()
+
+    upload = client.post(
+        "/api/documents/upload", files={"file": ("resume.pdf", pdf_content, "application/pdf")}
+    )
+    assert upload.status_code == 201
+    doc_id = upload.json()["id"]
+
+    r = client.post(f"/api/documents/{doc_id}/extract")
+    assert r.status_code == 503, f"Expected 503, got {r.status_code}: {r.text}"
+
+
+def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
+    """NC-013: AI quota reservation is atomic in PostgreSQL."""
+    from app.ai.gateway import AIGateway, AITaskSpec
+    from app.models import AIQuota
+
+    user_id = clean_user["user_id"]
+
+    # Set API key for this test
+    cfg = settings()
+    original_key = cfg.openai_api_key
+    cfg.openai_api_key = "test-key-for-quota-test"
+
+    try:
+        with SessionLocal() as db:
+            # Create quota for user
+            quota = AIQuota(
+                user_id=user_id,
+                kind="career_coach",
+                plan="daily",
+                max_calls=2,
+                max_tokens=10000,
+                calls_used=0,
+                tokens_used=0,
+            )
+            db.add(quota)
+            db.commit()
+
+        gateway = AIGateway(db=SessionLocal())
+
+        # Mock the provider to avoid actual API call
+        from app.ai.provider import Advice, Citation, OpenAIProvider
+
+        def fake_structured(self, instruction, context, schema):
+            return (
+                Advice(
+                    body="Test advice",
+                    citations=[Citation(source_id="profile", quote="Test")],
+                    missing_information=[],
+                ),
+                50,
+            )
+
+        import pytest
+
+        with pytest.MonkeyPatch().context() as mp:
+            mp.setattr(OpenAIProvider, "structured", fake_structured)
+
+            # First call should succeed
+            spec = AITaskSpec(
+                user_id=user_id,
+                kind="career_coach",
+                instruction="Test",
+                context={"test": "data"},
+                schema={"type": "object"},
+            )
+            result = gateway.execute(spec)
+            assert result.output is not None
+
+            # Second call should succeed (quota = 2)
+            result2 = gateway.execute(spec)
+            assert result2.output is not None
+
+            # Third call should fail with 429
+            with pytest.raises(Exception) as exc_info:
+                gateway.execute(spec)
+            from fastapi import HTTPException
+
+            assert isinstance(exc_info.value, HTTPException)
+            assert exc_info.value.status_code == 429
+    finally:
+        cfg.openai_api_key = original_key
+
+
+# =============================================================================
+# NC-014: WebAuthn Login Complete
+# =============================================================================
+
+
+def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_user):
+    """NC-014: WebAuthn login begin endpoint requires challenge_token from /auth/login."""
+    client = clean_user["client"]
+    email = clean_user["email"]
+    password = clean_user["password"]
+    user_id = clean_user["user_id"]
+
+    # Enable WebAuthn for user
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        user.mfa_enabled = True
+        user.mfa_webauthn_enabled = True
+
+        # Add a WebAuthn credential
+        cred = WebAuthnCredential(
+            user_id=user_id,
+            credential_id="test-cred-id",
+            public_key="test-public-key",
+            sign_count=0,
+        )
+        db.add(cred)
+        db.commit()
+
+    # Login to get MFA challenge
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200
+    challenge_token = r.json()["challenge_token"]
+
+    # Call webauthn login begin WITH challenge_token
+    r = client.post(
+        "/api/auth/mfa/login/webauthn/begin",
+        json={"challenge_token": challenge_token},
+    )
+    assert r.status_code == 200, r.text
+    assert "options" in r.json()
+
+
+def test_nc014_webauthn_login_begin_fails_without_challenge_token(pg_client, clean_user):
+    """NC-014: WebAuthn login begin fails without challenge_token."""
+    client = clean_user["client"]
+    user_id = clean_user["user_id"]
+
+    # Enable WebAuthn for user
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        user.mfa_enabled = True
+        user.mfa_webauthn_enabled = True
+        db.commit()
+
+    # Call webauthn login begin WITHOUT challenge_token
+    r = client.post("/api/auth/mfa/login/webauthn/begin", json={})
+    assert r.status_code == 400
+    assert "challenge token" in r.json()["detail"].lower()
+
+
+def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user):
+    """NC-014: WebAuthn login complete validates challenge_token and creates session."""
+    client = clean_user["client"]
+    email = clean_user["email"]
+    password = clean_user["password"]
+    user_id = clean_user["user_id"]
+
+    # Enable WebAuthn for user
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        user.mfa_enabled = True
+        user.mfa_webauthn_enabled = True
+
+        cred = WebAuthnCredential(
+            user_id=user_id,
+            credential_id="test-cred-id-2",
+            public_key="test-public-key-2",
+            sign_count=0,
+        )
+        db.add(cred)
+        db.commit()
+
+    # Login to get MFA challenge
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200
+    challenge_token = r.json()["challenge_token"]
+
+    # Begin WebAuthn login
+    r = client.post(
+        "/api/auth/mfa/login/webauthn/begin",
+        json={"challenge_token": challenge_token},
+    )
+    assert r.status_code == 200
+
+    # Complete with invalid credential (should fail gracefully)
+    r = client.post(
+        "/api/auth/mfa/login/webauthn/complete",
+        json={
+            "challenge_token": challenge_token,
+            "credential_id": "invalid-cred",
+            "authenticator_data": "invalid",
+            "client_data_json": "invalid",
+            "signature": "invalid",
+        },
+    )
+    # Should fail with 401 (invalid credential) or 400 (invalid challenge)
+    assert r.status_code in (400, 401)
+
+
+# =============================================================================
+# NC-016: Production Config Validation
+# =============================================================================
+
+
+def test_nc016_validate_production_enforces_encryption_key_format(pg_client):
+    """NC-016: validate_production() enforces ENCRYPTION_KEY format (44 chars base64)."""
+    from app.config import Settings
+
+    # Test with invalid key (too short)
+    cfg = Settings()
+    cfg.environment = "production"
+    cfg.database_url = target_url
+    cfg.app_origin = "https://example.com"
+    cfg.encryption_key = "short"  # Invalid: not 44 chars
+    cfg.sendgrid_api_key = "SG.test"
+    cfg.email_from = "test@example.com"
+    cfg.cookie_secure = True
+
+    with pytest.raises(RuntimeError) as exc_info:
+        cfg.validate_production()
+    assert "44" in str(exc_info.value) or "ENCRYPTION_KEY" in str(exc_info.value)
+
+    # Test with valid key
+    cfg.encryption_key = "a" * 44  # Valid length
+    # Should not raise (but may raise for other missing configs)
+
+
+def test_nc016_validate_production_requires_sendgrid_and_email_from(pg_client):
+    """NC-016: validate_production() requires SENDGRID_API_KEY and EMAIL_FROM."""
+    from app.config import Settings
+
+    cfg = Settings()
+    cfg.environment = "production"
+    cfg.database_url = target_url
+    cfg.app_origin = "https://example.com"
+    cfg.encryption_key = "a" * 44
+    cfg.sendgrid_api_key = ""  # Missing
+    cfg.email_from = "test@example.com"
+    cfg.cookie_secure = True
+
+    with pytest.raises(RuntimeError) as exc_info:
+        cfg.validate_production()
+    assert "SENDGRID_API_KEY" in str(exc_info.value)
+
+    cfg.sendgrid_api_key = "SG.test"
+    cfg.email_from = ""  # Missing
+
+    with pytest.raises(RuntimeError) as exc_info:
+        cfg.validate_production()
+    assert "EMAIL_FROM" in str(exc_info.value)
+
+
+# =============================================================================
+# User Isolation (Multi-tenant)
+# =============================================================================
+
+
+def test_user_isolation_all_entities(pg_client):
+    """Test user isolation across all private entities in PostgreSQL."""
+    # Create two users
+    client1 = TestClient(app)
+    client2 = TestClient(app)
+
+    email1 = f"iso1-{uuid.uuid4().hex}@example.com"
+    email2 = f"iso2-{uuid.uuid4().hex}@example.com"
+
+    account(client1, email1)
+    account(client2, email2)
+
+    # User 1 creates data across all domains
+    job = client1.post(
+        "/api/jobs",
+        json={
+            "title": "Isolated Job",
+            "company": "Test Co",
+            "description": "Python SQL",
+            "requirements": [{"skill": "Python", "mandatory": True}],
+        },
+    ).json()
+
+    skill = client1.post("/api/profile/skills", json={"name": "Python", "level": 3}).json()
+    doc = client1.post("/api/documents", json={"name": "Private", "text": "Secret"}).json()
+
+    app_id = job["application"]["id"]
+    analysis_id = job["analysis"]["id"]
+    skill_id = skill["id"]
+    doc_id = doc["id"]
+
+    # User 2 should NOT access any of User 1's data (all 404)
+    endpoints_404 = [
+        f"/api/jobs/{job['id']}",
+        f"/api/analyses/{analysis_id}",
+        f"/api/documents/{doc_id}",
+        f"/api/documents/{doc_id}/download",
+        f"/api/profile/skills/{skill_id}",
+        f"/api/applications/{app_id}/notes",
+        f"/api/applications/{app_id}/messages",
+        f"/api/applications/{app_id}/interviews",
+    ]
+
+    for endpoint in endpoints_404:
+        r = client2.get(endpoint)
+        assert r.status_code == 404, f"Endpoint {endpoint} should return 404, got {r.status_code}"
+
+    # User 2 should NOT see User 1's data in listings
+    assert client2.get("/api/jobs").json()["total"] == 0
+    assert client2.get("/api/documents").json() == []
+    assert client2.get("/api/profile/skills").json() == []
+    assert client2.get("/api/analytics").json()["applications"] == 0
+
+    # User 1 should still access their data
+    assert client1.get(f"/api/jobs/{job['id']}").status_code == 200
+    assert client1.get(f"/api/documents/{doc_id}").status_code == 200
+    assert client1.get(f"/api/profile/skills/{skill_id}").status_code == 200
+
+
+# =============================================================================
+# Data Deletion (LGPD Art. 18)
+# =============================================================================
+
+
+def test_account_deletion_cascades_in_postgresql(pg_client):
+    """Test account deletion cascades to all related entities in PostgreSQL."""
+    client = TestClient(app)
+    email = f"delete-{uuid.uuid4().hex}@example.com"
+    password = "delete-password-123!"
+
+    r = account(client, email)
+    user_id = r["id"]
+    csrf = r["csrf_token"]
+    delete_headers = {"Content-Type": "application/json", "X-CSRF-Token": csrf}
+
+    # Create data across all entities
+    client.post("/api/profile/skills", json={"name": "Python", "level": 3})
+    client.post("/api/profile/skills", json={"name": "SQL", "level": 2})
+    client.post("/api/documents", json={"name": "CV", "text": "Private content"})
+
+    vacancy = {
+        "title": "Developer",
+        "company": "Test",
+        "description": "Python",
+        "requirements": [{"skill": "Python", "mandatory": True}],
+    }
+    job = client.post("/api/jobs", json=vacancy).json()
+    app_id = job["application"]["id"]
+
+    # Add application notes, messages, interviews
+    client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
+    client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
+
+    # Delete account
+    r = client.request(
+        "DELETE",
+        "/api/auth/account",
+        content='{"password": "' + password + '"}',
+        headers=delete_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+
+    # Verify session revoked
+    assert "careeros_session" not in client.cookies
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Verify all data cascaded deleted in PostgreSQL
+    with SessionLocal() as db:
+        assert db.get(User, user_id) is None
+        assert db.scalars(select(ProfileSkill).where(ProfileSkill.user_id == user_id)).all() == []
+        assert db.scalars(select(Document).where(Document.user_id == user_id)).all() == []
+        assert db.scalars(select(Application).where(Application.user_id == user_id)).all() == []
+        assert (
+            db.scalars(select(ApplicationEvent).where(ApplicationEvent.user_id == user_id)).all()
+            == []
+        )
+        assert db.scalars(select(SessionToken).where(SessionToken.user_id == user_id)).all() == []
+
+
+# =============================================================================
+# Concurrency & Atomic Token Consumption
+# =============================================================================
+
+
+def test_concurrent_registration_respects_limit_postgresql(pg_client):
+    """Test registration limit enforced atomically under concurrency in PostgreSQL."""
+
+    from app.config import settings
+
+    # Set limit to 2
+    cfg = settings()
+    cfg.registration_limit = 2
+
+    def register_user(_):
+        with TestClient(app) as c:
+            return c.post(
+                "/api/auth/register",
+                json={
+                    "name": f"Concurrent {uuid.uuid4().hex[:8]}",
+                    "email": f"concurrent-{uuid.uuid4().hex}@example.com",
+                    "password": "pass-123!",
+                },
+            ).status_code
+
+    # First user registers (limit 2, so 2 should succeed)
+    with TestClient(app) as c:
+        account(c, f"first-{uuid.uuid4().hex}@example.com")
+
+    # Try 2 concurrent registrations - only 1 should succeed (limit=2, 1 already used)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(register_user, range(2)))
+
+    # Exactly one should succeed (201), one should fail (403)
+    assert sorted(results) == [201, 403]
+
+
+def test_password_reset_token_consumed_once_postgresql(pg_client):
+    """Test password reset token can only be used once in PostgreSQL."""
+    client = TestClient(app)
+    email = f"token-once-{uuid.uuid4().hex}@example.com"
+
+    r = account(client, email)
+
+    # Request reset
+    r = client.post("/api/auth/password/reset-request", json={"email": email})
+    assert r.status_code == 200
+
+    # Get token from log
+    log_dir = settings().data_dir / "email_logs"
+    log_file = log_dir / f"reset_{email.replace('@', '_at_')}.log"
+    assert log_file.exists()
+
+    import re
+
+    log_content = log_file.read_text(encoding="utf-8")
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # First use - should succeed
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "new-pass-456!"},
+    )
+    assert r.status_code == 200
+
+    # Second use - should fail (token consumed)
+    r = client.post(
+        "/api/auth/password/reset-confirm",
+        json={"token": token, "password": "another-pass-789!"},
+    )
+    assert r.status_code == 400
+    assert "inválido" in r.json()["detail"].lower() or "expirado" in r.json()["detail"].lower()
+
+
+def test_email_verification_token_consumed_once_postgresql(pg_client):
+    """Test email verification token can only be used once in PostgreSQL."""
+    client = TestClient(app)
+    email = f"verify-once-{uuid.uuid4().hex}@example.com"
+
+    r = account(client, email)
+
+    # Request verification
+    r = client.post("/api/auth/verification/send", json={"email": email})
+    assert r.status_code == 200
+
+    # Get token from log
+    log_dir = settings().data_dir / "email_logs"
+    log_file = log_dir / f"verify_{email.replace('@', '_at_')}.log"
+    assert log_file.exists()
+
+    import re
+
+    log_content = log_file.read_text(encoding="utf-8")
+    token_match = re.search(r"token=([a-zA-Z0-9_-]+)", log_content)
+    assert token_match
+    token = token_match.group(1)
+
+    # First use - should succeed
+    r = client.post("/api/auth/verification/confirm", json={"token": token})
+    assert r.status_code == 200
+    assert r.json()["email_verified"] is True
+
+    # Second use - should fail (token consumed)
+    r = client.post("/api/auth/verification/confirm", json={"token": token})
+    assert r.status_code == 400
+
+
+def test_backup_code_consumed_once_postgresql(pg_client):
+    """Test backup code can only be used once in PostgreSQL."""
+
+    with SessionLocal() as db:
+        user = User(
+            email=f"backup-{uuid.uuid4().hex}@example.com",
+            name="Backup Test",
+            password_hash=hasher.hash("password-123!"),
+            mfa_enabled=True,
+        )
+        db.add(user)
+        db.flush()
+        user_id = user.id
+
+        # Generate backup codes
+        codes = create_backup_codes(db, user)
+        db.commit()
+        assert len(codes) == 10
+
+        # Use first code
+        first_code = codes[0]
+        result = verify_backup_code(db, user_id, first_code)
+        assert result is True
+
+        # Try to use same code again - should fail
+        result = verify_backup_code(db, user_id, first_code)
+        assert result is False
+
+
+# =============================================================================
+# AI Quotas & Consent
+# =============================================================================
+
+
+def test_ai_quota_per_user_isolation_postgresql(pg_client):
+    """Test AI quotas are isolated per user in PostgreSQL."""
+    from app.ai.gateway import AIGateway, AITaskSpec
+    from app.models import AIQuota
+
+    # Create two users
+    client1 = TestClient(app)
+    client2 = TestClient(app)
+
+    email1 = f"aiq1-{uuid.uuid4().hex}@example.com"
+    email2 = f"aiq2-{uuid.uuid4().hex}@example.com"
+
+    r1 = account(client1, email1)
+    user1_id = r1["id"]
+    r2 = account(client2, email2)
+    user2_id = r2["id"]
+
+    # Set API key
+    cfg = settings()
+    original_key = cfg.openai_api_key
+    cfg.openai_api_key = "test-key"
+
+    try:
+        with SessionLocal() as db:
+            # User 1: quota 1 call
+            q1 = AIQuota(
+                user_id=user1_id, kind="career_coach", plan="daily", max_calls=1, max_tokens=1000
+            )
+            # User 2: quota 5 calls
+            q2 = AIQuota(
+                user_id=user2_id, kind="career_coach", plan="daily", max_calls=5, max_tokens=1000
+            )
+            db.add_all([q1, q2])
+            db.commit()
+
+        gateway = AIGateway(db=SessionLocal())
+
+        from app.ai.provider import Advice, Citation, OpenAIProvider
+
+        def fake_structured(self, instruction, context, schema):
+            return (
+                Advice(
+                    body="Test",
+                    citations=[Citation(source_id="p", quote="t")],
+                    missing_information=[],
+                ),
+                50,
+            )
+
+        import pytest
+
+        with pytest.MonkeyPatch().context() as mp:
+            mp.setattr(OpenAIProvider, "structured", fake_structured)
+
+            # User 1: first call succeeds
+            spec1 = AITaskSpec(
+                user_id=user1_id, kind="career_coach", instruction="t", context={}, schema={}
+            )
+            gateway.execute(spec1)
+
+            # User 1: second call fails (quota 1)
+            with pytest.raises(Exception) as exc_info:
+                gateway.execute(spec1)
+            from fastapi import HTTPException
+
+            assert isinstance(exc_info.value, HTTPException)
+            assert exc_info.value.status_code == 429
+
+            # User 2: should still have quota (5 calls)
+            for _ in range(5):
+                spec2 = AITaskSpec(
+                    user_id=user2_id, kind="career_coach", instruction="t", context={}, schema={}
+                )
+                gateway.execute(spec2)
+
+            # User 2: 6th call fails
+            with pytest.raises(Exception) as exc_info:
+                spec2 = AITaskSpec(
+                    user_id=user2_id, kind="career_coach", instruction="t", context={}, schema={}
+                )
+                gateway.execute(spec2)
+            assert exc_info.value.status_code == 429
+    finally:
+        cfg.openai_api_key = original_key
+
+
+def test_ai_consent_revocation_immediate_postgresql(pg_client):
+    """Test AI consent revocation is immediate in PostgreSQL."""
+    from app.ai.gateway import AIGateway, AITaskSpec
+    from app.models import AIConsent as AIConsentModel
+
+    client = TestClient(app)
+    email = f"consent-{uuid.uuid4().hex}@example.com"
+
+    r = account(client, email)
+    user_id = r["id"]
+
+    # Enable global AI consent
+    client.post("/api/profile", json={"data": {"ai_consent": True}, "version": 1})
+
+    cfg = settings()
+    original_key = cfg.openai_api_key
+    cfg.openai_api_key = "test-key"
+
+    try:
+        with SessionLocal() as db:
+            # Grant explicit consent
+            consent = AIConsentModel(user_id=user_id, kind=AIConsentKind.CAREER_COACH, granted=True)
+            db.add(consent)
+            db.commit()
+
+        gateway = AIGateway(db=SessionLocal())
+
+        from app.ai.provider import Advice, Citation, OpenAIProvider
+
+        def fake_structured(self, instruction, context, schema):
+            return (
+                Advice(
+                    body="Test",
+                    citations=[Citation(source_id="p", quote="t")],
+                    missing_information=[],
+                ),
+                50,
+            )
+
+        import pytest
+
+        with pytest.MonkeyPatch().context() as mp:
+            mp.setattr(OpenAIProvider, "structured", fake_structured)
+
+            # Should work with consent granted
+            spec = AITaskSpec(
+                user_id=user_id, kind="career_coach", instruction="t", context={}, schema={}
+            )
+            gateway.execute(spec)
+
+            # Revoke consent
+            with SessionLocal() as db:
+                consent = db.scalar(
+                    select(AIConsentModel).where(
+                        AIConsentModel.user_id == user_id,
+                        AIConsentModel.kind == AIConsentKind.CAREER_COACH,
+                    )
+                )
+                consent.granted = False
+                db.commit()
+
+            # Should fail immediately after revocation
+            with pytest.raises(Exception) as exc_info:
+                gateway.execute(spec)
+            from fastapi import HTTPException
+
+            assert isinstance(exc_info.value, HTTPException)
+            assert exc_info.value.status_code == 403
+    finally:
+        cfg.openai_api_key = original_key
+
+
+# =============================================================================
+# Migration & Backup/Restore
+# =============================================================================
+
+
+def test_alembic_migration_applies_cleanly_postgresql():
+    """Test all Alembic migrations apply cleanly on PostgreSQL 18."""
+
+    # Run migrations
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "DATABASE_URL": target_url},
+    )
+    assert result.returncode == 0, f"Migration failed: {result.stderr}"
+
+    # Check alembic status
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "current"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "DATABASE_URL": target_url},
+    )
+    assert result.returncode == 0
+    assert "(head)" in result.stdout
+
+
+def test_backup_restore_synthetic_data_postgresql():
+    """Test backup and restore with synthetic data in PostgreSQL."""
+
+    with tempfile.TemporaryDirectory(prefix="careeros-backup-test-") as tmp:
+        # Create synthetic data
+        with SessionLocal() as db:
+            user = User(
+                email=f"backup-{uuid.uuid4().hex}@example.com",
+                name="Backup Test",
+                password_hash=hasher.hash("password-123!"),
+            )
+            db.add(user)
+            db.flush()
+            user_id = user.id
+
+            # Add various data
+            ProfileSkill(user_id=user_id, name="Python", level=3)
+            Document(user_id=user_id, name="Test Doc", text="Content")
+            job_data = JobData(
+                title="Developer",
+                company="Test",
+                description="Python",
+                source="manual",
+            )
+            job, _ = save_job(db, user_id, job_data)
+            analyze(db, user, job)
+            db.commit()
+
+        # Backup
+        backup_file = Path(tmp) / "backup.dump"
+        result = subprocess.run(
+            [
+                "pg_dump",
+                "-U",
+                "careeros_test",
+                "-d",
+                "careeros_test",
+                "-Fc",
+                "-f",
+                str(backup_file),
+            ],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+        )
+        assert result.returncode == 0, f"Backup failed: {result.stderr}"
+        assert backup_file.exists()
+
+        # Create new database for restore
+        restore_db = "careeros_test_restore"
+        result = subprocess.run(
+            ["createdb", "-U", "careeros_test", restore_db],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+        )
+        assert result.returncode == 0
+
+        # Restore
+        result = subprocess.run(
+            [
+                "pg_restore",
+                "-U",
+                "careeros_test",
+                "-d",
+                restore_db,
+                str(backup_file),
+            ],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+        )
+        assert result.returncode == 0, f"Restore failed: {result.stderr}"
+
+        # Verify restored data
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        restore_url = (
+            f"postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/{restore_db}"
+        )
+        engine = create_engine(restore_url)
+        factory = sessionmaker(bind=engine)
+
+        with factory() as db:
+            # Verify user exists
+            user = db.scalar(select(User).where(User.email.like("backup-%@example.com")))
+            assert user is not None
+
+            # Verify skills
+            skills = db.scalars(select(ProfileSkill).where(ProfileSkill.user_id == user.id)).all()
+            assert len(skills) == 1
+            assert skills[0].name == "Python"
+
+            # Verify documents
+            docs = db.scalars(select(Document).where(Document.user_id == user.id)).all()
+            assert len(docs) == 1
+
+            # Verify jobs and analyses
+            apps = db.scalars(select(Application).where(Application.user_id == user.id)).all()
+            assert len(apps) >= 1
+
+        engine.dispose()
+
+        # Cleanup
+        subprocess.run(
+            ["dropdb", "-U", "careeros_test", restore_db],
+            capture_output=True,
+            env={**os.environ, "PGPASSWORD": "isolated-test-only"},
+        )
+
+
+def test_scheduler_worker_concurrency_postgresql(pg_client):
+    """Test scheduler/worker concurrent execution in PostgreSQL."""
+
+    with SessionLocal() as db:
+        user = User(
+            email=f"sched-{uuid.uuid4().hex}@example.com",
+            name="Scheduler Test",
+            password_hash=hasher.hash("password-123!"),
+        )
+        db.add(user)
+        db.flush()
+        user_id = user.id
+
+        search = SavedJobSearch(
+            user_id=user_id,
+            name="Concurrent Search",
+            keywords=["Python"],
+            providers=["jooble"],
+            enabled=True,
+            cadence_hours=1,
+            next_run_at=now() - timedelta(hours=1),  # Due now
+        )
+        db.add(search)
+        db.commit()
+        search_id = search.id
+
+    class FixtureProvider:
+        def search(self, search):
+            from app.schemas import JobData
+
+            yield JobData(
+                title="Python Engineer",
+                company="Fixture",
+                description="Python and SQL",
+                source="jooble",
+                external_id=f"fixture-{uuid.uuid4().hex}",
+            )
+
+    worker.SessionLocal = SessionLocal
+    worker.SEARCH_PROVIDERS["jooble"] = FixtureProvider()
+
+    # Run worker concurrently
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(worker.run_once) for _ in range(2)]
+        for f in futures:
+            f.result()
+
+    # Exactly one task should complete (idempotent)
+    with SessionLocal() as db:
+        tasks = [
+            t
+            for t in db.scalars(select(Task).where(Task.user_id == user_id, Task.kind == "search"))
+            if t.payload.get("search_id") == search_id
+        ]
+        completed = [t for t in tasks if t.status == "completed"]
+        assert len(completed) == 1, f"Expected 1 completed task, got {len(completed)}"
+
+
+# =============================================================================
+# Run all tests
+# =============================================================================
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

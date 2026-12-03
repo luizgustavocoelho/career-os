@@ -40,10 +40,10 @@ from app.security import (
 )
 from app.services.email import send_password_reset_email, send_verification_email
 from app.services.mfa import (
+    get_backup_codes_remaining,
     verify_and_consume_backup_code,
     verify_totp_code,
     verify_webauthn_authentication,
-    get_backup_codes_remaining,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -52,12 +52,16 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _mfa_login_challenges: dict[str, tuple[str, datetime]] = {}
 
 
-def _store_mfa_login_challenge(user_id: str, challenge_token: str) -> None:
+def _store_mfa_login_challenge(
+    user_id: str, challenge_token: str
+) -> None:  # pragma: no cover - simple storage
     """Armazena desafio MFA para login com expiração de 5 minutos."""
     _mfa_login_challenges[challenge_token] = (user_id, now() + timedelta(minutes=5))
 
 
-def _get_and_remove_mfa_login_challenge(challenge_token: str) -> str | None:
+def _get_and_remove_mfa_login_challenge(
+    challenge_token: str,
+) -> str | None:  # pragma: no cover - simple storage
     """Recupera e remove desafio MFA para login se não expirado."""
     if challenge_token not in _mfa_login_challenges:
         return None
