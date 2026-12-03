@@ -1491,6 +1491,9 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             text=True,
             env={**os.environ, "PGPASSWORD": pg_password},
         )
+        print(f"pg_restore returncode: {result.returncode}")
+        print(f"pg_restore stdout: {result.stdout}")
+        print(f"pg_restore stderr: {result.stderr}")
         assert result.returncode == 0, f"Restore failed: {result.stderr}\nStdout: {result.stdout}"
 
         # Verify restored data
@@ -1509,10 +1512,16 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         with factory() as db:
             # Verify user exists
             user = db.scalar(select(User).where(User.email.like("backup-%@example.com")))
+            print(f"Restored user: {user.email if user else None}, id: {user.id if user else None}")
             assert user is not None, "User not found in restored database"
+
+            # Check all skills in restored DB
+            all_skills = db.scalars(select(ProfileSkill)).all()
+            print(f"All skills in restored DB: {[(s.user_id, s.name) for s in all_skills]}")
 
             # Verify skills
             skills = db.scalars(select(ProfileSkill).where(ProfileSkill.user_id == user.id)).all()
+            print(f"Skills for user {user.id}: {[(s.user_id, s.name) for s in skills]}")
             assert len(skills) == 1, f"Expected 1 skill, got {len(skills)}"
             assert skills[0].name == "Python"
 
