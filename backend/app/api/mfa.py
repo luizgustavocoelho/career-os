@@ -292,8 +292,16 @@ def webauthn_login_begin(
     debug_print("Calling create_webauthn_authentication_options")
     options = create_webauthn_authentication_options(db, user)
     debug_print(f"Got options: {options[:100]}...")
-    challenge = json.loads(options)["challenge"]
-    debug_print(f"Extracted challenge: {challenge}")
+    debug_print(f"Full options length: {len(options)}")
+    try:
+        parsed = json.loads(options)
+        debug_print(f"Parsed JSON keys: {list(parsed.keys())}")
+        challenge = parsed["challenge"]
+        debug_print(f"Extracted challenge: {challenge}")
+    except Exception as e:
+        debug_print(f"Error parsing options JSON: {type(e).__name__}: {e}")
+        debug_print(f"Options repr: {repr(options)}")
+        raise
     _store_webauthn_login_challenge(challenge_token, user_id, challenge)
     debug_print("Stored WebAuthn login challenge")
 
