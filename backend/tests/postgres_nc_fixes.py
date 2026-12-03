@@ -875,7 +875,9 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
     # User 1 should still access their data
     assert client1.get(f"/api/jobs/{job_id}").status_code == 200
     assert client1.get(f"/api/documents/{doc_id}").status_code == 200
-    assert client1.get(f"/api/profile/skills/{skill_id}").status_code == 200
+    # Skills are returned in profile endpoint (no GET for single skill)
+    profile = client1.get("/api/profile").json()
+    assert any(s["id"] == skill_id for s in profile["skills"])
 
 
 # =============================================================================
@@ -917,10 +919,12 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account - TestClient.delete accepts json=
+    # Delete account - TestClient.delete uses content= for body
+    import json as json_module
+
     r = client.delete(
         "/api/auth/account",
-        json={"password": password},
+        content=json_module.dumps({"password": password}),
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
