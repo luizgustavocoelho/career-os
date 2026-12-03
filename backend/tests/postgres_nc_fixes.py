@@ -34,7 +34,7 @@ if not target_url.startswith("postgresql") or "careeros_test" not in target_url:
 from app import worker  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal, get_db  # noqa: E402
-from app.main import app  # noqa: E402
+from app.main import app as fastapi_app  # noqa: E402
 from app.models import (  # noqa: E402
     Application,
     ApplicationEvent,
@@ -88,7 +88,7 @@ def pg_client():
                 db.rollback()
                 raise
 
-    app.dependency_overrides[get_db] = override
+    fastapi_app.dependency_overrides[get_db] = override
 
     # Also override SessionLocal in app.db so tests using SessionLocal() get PostgreSQL sessions
     import app.db
@@ -96,10 +96,10 @@ def pg_client():
     original_session_local = app.db.SessionLocal
     app.db.SessionLocal = factory
 
-    with TestClient(app) as client:
+    with TestClient(fastapi_app) as client:
         yield client
 
-    app.dependency_overrides.clear()
+    fastapi_app.dependency_overrides.clear()
     app.db.SessionLocal = original_session_local
     engine.dispose()
 
@@ -111,7 +111,7 @@ def pg_client_factory():
     """
 
     def _create_client():
-        return TestClient(app)
+        return TestClient(fastapi_app)
 
     return _create_client
 

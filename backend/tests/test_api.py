@@ -1268,7 +1268,9 @@ def test_document_upload_and_extraction_workflow(client, user, pdf_fixture, data
         # Re-extraction sem consentimento IA - deve falhar com 403
         extract = client.post(f"/api/documents/{doc_id}/extract")
         print(f"Extract response: {extract.status_code} - {extract.text}")
-        assert extract.status_code == 403, f"Expected 403, got {extract.status_code}: {extract.text}"
+        assert extract.status_code == 403, (
+            f"Expected 403, got {extract.status_code}: {extract.text}"
+        )
         assert "consentimento" in extract.json()["detail"].lower()
     finally:
         cfg.openai_api_key = original_key
