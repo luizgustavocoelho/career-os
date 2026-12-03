@@ -1506,12 +1506,20 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         factory = sessionmaker(bind=engine)
 
         with factory() as db:
-            # Verify user exists
-            user = db.scalar(select(User).where(User.email.like("backup-%@example.com")))
-            assert user is not None, "User not found in restored database"
+            # Verify user exists - get all users matching pattern
+            users = db.scalars(select(User).where(User.email.like("backup-%@example.com"))).all()
+            print(f"DEBUG: All backup users in restored DB: {[(u.id, u.email) for u in users]}")
+            assert len(users) == 1, f"Expected exactly 1 backup user, got {len(users)}"
+            user = users[0]
+            print(f"DEBUG: Using user {user.id} ({user.email})")
+
+            # Check all skills in restored DB
+            all_skills = db.scalars(select(ProfileSkill)).all()
+            print(f"DEBUG: All skills in restored DB: {[(s.user_id, s.name) for s in all_skills]}")
 
             # Verify skills
             skills = db.scalars(select(ProfileSkill).where(ProfileSkill.user_id == user.id)).all()
+            print(f"DEBUG: Skills for user {user.id}: {[(s.user_id, s.name) for s in skills]}")
             assert len(skills) == 1, f"Expected 1 skill, got {len(skills)}"
             assert skills[0].name == "Python"
 
