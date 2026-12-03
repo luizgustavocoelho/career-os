@@ -33,7 +33,6 @@ from app.config import settings  # noqa: E402
 from app.db import SessionLocal, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
-    AIConsentKind,
     Application,
     ApplicationEvent,
     Document,
@@ -46,7 +45,7 @@ from app.models import (  # noqa: E402
     WebAuthnCredential,
     now,
 )
-from app.schemas import JobData  # noqa: E402
+from app.schemas import AIConsentKind, JobData  # noqa: E402
 from app.security import hasher  # noqa: E402
 from app.services.career import analyze, save_job  # noqa: E402
 from app.services.mfa import (  # noqa: E402
