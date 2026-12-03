@@ -102,8 +102,10 @@ def pg_client_factory():
     """Factory to create new TestClient instances using the PostgreSQL database.
     Uses the same dependency override as pg_client (module-scoped).
     """
+
     def _create_client():
         return TestClient(app)
+
     return _create_client
 
 
@@ -1276,4 +1278,5 @@ def test_scheduler_worker_concurrency_postgresql(pg_client):
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(pytest.main([__file__, "-v"]))
