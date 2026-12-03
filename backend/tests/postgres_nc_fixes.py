@@ -8,7 +8,6 @@ Requires isolated PostgreSQL careeros_test database (provided by CI).
 """
 
 import concurrent.futures
-import json
 import os
 import subprocess
 import sys
