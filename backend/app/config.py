@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     email_from: str = "noreply@careeros.com"
     # App name for TOTP issuer
     app_name: str = "CareerOS"
+    # WebAuthn Relying Party ID (defaults to localhost for development)
+    webauthn_rp_id: str = "localhost"
 
     @model_validator(mode="after")
     def absolute_local_paths(self):
