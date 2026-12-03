@@ -38,7 +38,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/careeros_test
-      - run: python tests/test_postgres_nc_fixes.py
+      - run: python tests/postgres_nc_fixes.py
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://careeros_test:isolated-test-only@localhost:5432/careeros_test
