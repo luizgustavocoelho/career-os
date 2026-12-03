@@ -86,7 +86,7 @@ from app.models import (  # noqa: E402
     WebAuthnCredential,
     now,
 )
-from app.schemas import AIConsentKind, JobData  # noqa: E402
+from app.schemas import JobData  # noqa: E402
 from app.security import hasher  # noqa: E402
 from app.services.career import analyze, save_job  # noqa: E402
 from app.services.mfa import (  # noqa: E402
@@ -94,7 +94,7 @@ from app.services.mfa import (  # noqa: E402
     create_totp_secret,
     decrypt_secret,
     encrypt_secret,
-    verify_backup_code,
+    verify_and_consume_backup_code,
 )
 
 
@@ -577,8 +577,8 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
         user.mfa_webauthn_enabled = True
 
         # Add a WebAuthn credential with valid base64url credential_id
-        import secrets
         import base64
+        import secrets
 
         # WebAuthn credential_id must be base64url encoded (no padding)
         # Use raw bytes then encode to base64url
@@ -640,8 +640,8 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         user.mfa_enabled = True
         user.mfa_webauthn_enabled = True
 
-        import secrets
         import base64
+        import secrets
 
         # WebAuthn credential_id must be base64url encoded (no padding)
         raw_cred_id = secrets.token_bytes(32)
