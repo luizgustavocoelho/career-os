@@ -39,10 +39,10 @@ from app.main import app as fastapi_app  # noqa: E402
 
 # SessionLocal is overridden by pg_client fixture; import at call time via get_session_local()
 def get_session_local():
-    """Get the current SessionLocal (overridden by pg_client fixture for PostgreSQL)."""
+    """Get a new session from the current SessionLocal (overridden by pg_client fixture for PostgreSQL)."""
     import app.db
 
-    return app.db.SessionLocal
+    return app.db.SessionLocal()
 
 
 from app.models import (  # noqa: E402
