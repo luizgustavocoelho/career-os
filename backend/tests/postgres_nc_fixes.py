@@ -90,10 +90,17 @@ def pg_client():
 
     app.dependency_overrides[get_db] = override
 
+    # Also override SessionLocal in app.db so tests using SessionLocal() get PostgreSQL sessions
+    import app.db
+
+    original_session_local = app.db.SessionLocal
+    app.db.SessionLocal = factory
+
     with TestClient(app) as client:
         yield client
 
     app.dependency_overrides.clear()
+    app.db.SessionLocal = original_session_local
     engine.dispose()
 
 

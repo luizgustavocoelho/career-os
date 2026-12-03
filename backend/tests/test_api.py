@@ -1257,11 +1257,21 @@ def test_document_upload_and_extraction_workflow(client, user, pdf_fixture, data
         consents = db.scalars(select(AIConsent).where(AIConsent.user_id == user_id)).all()
         print(f"Explicit consents before extract: {[(c.kind, c.granted) for c in consents]}")
 
-    # Re-extraction sem consentimento IA - deve falhar com 403
-    extract = client.post(f"/api/documents/{doc_id}/extract")
-    print(f"Extract response: {extract.status_code} - {extract.text}")
-    assert extract.status_code == 403, f"Expected 403, got {extract.status_code}: {extract.text}"
-    assert "consentimento" in extract.json()["detail"].lower()
+    # Set dummy API key to test consent flow (not API key availability)
+    from app.config import settings as settings_func
+
+    cfg = settings_func()
+    original_key = cfg.openai_api_key
+    cfg.openai_api_key = "dummy-key-for-testing"
+
+    try:
+        # Re-extraction sem consentimento IA - deve falhar com 403
+        extract = client.post(f"/api/documents/{doc_id}/extract")
+        print(f"Extract response: {extract.status_code} - {extract.text}")
+        assert extract.status_code == 403, f"Expected 403, got {extract.status_code}: {extract.text}"
+        assert "consentimento" in extract.json()["detail"].lower()
+    finally:
+        cfg.openai_api_key = original_key
 
     # Agora habilita consentimento IA via API (usa mesma sessão do client) e testa que o erro muda para 503 (IA não configurada)
     profile_resp = client.get("/api/profile")

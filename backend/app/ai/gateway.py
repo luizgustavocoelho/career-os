@@ -222,18 +222,18 @@ class AIGateway:
         # 1. Check kill switch
         self._check_kill_switch()
 
-        # 2. Check consent
-        if not self._check_consent(user_id, spec.kind):
-            raise HTTPException(
-                403,
-                f"Consentimento não concedido para a operação de IA: {spec.kind}.",
-            )
-
-        # 3. Check API key availability (must be before quota to return 503 not 429)
+        # 2. Check API key availability (must be before consent/quota to return 503 not 403/429)
         if not self.cfg.openai_api_key:
             raise HTTPException(
                 503,
                 "IA não configurada. Defina OPENAI_API_KEY no arquivo .env da raiz e reinicie a API.",
+            )
+
+        # 3. Check consent
+        if not self._check_consent(user_id, spec.kind):
+            raise HTTPException(
+                403,
+                f"Consentimento não concedido para a operação de IA: {spec.kind}.",
             )
 
         # 4. Check quota
