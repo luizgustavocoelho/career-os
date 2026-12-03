@@ -1259,4 +1259,5 @@ def test_scheduler_worker_concurrency_postgresql(pg_client):
 
 
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    import sys
+    sys.exit(pytest.main([__file__, "-v"]))
