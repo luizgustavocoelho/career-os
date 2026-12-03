@@ -518,6 +518,7 @@ def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
         gateway = AIGateway(db=get_session_local())
 
         # Mock the provider instance directly to avoid actual API call
+        # Provide sources in context to satisfy citation validation
         def fake_structured(instruction, context, schema):
             return (
                 Advice(
@@ -531,12 +532,12 @@ def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
         # Replace the provider's structured method on the gateway instance
         gateway.provider.structured = fake_structured
 
-        # First call should succeed
+        # First call should succeed - provide sources for citation validation
         spec = AITaskSpec(
             user_id=user_id,
             kind="career_coach",
             instruction="Test",
-            context={"test": "data"},
+            context={"test": "data", "sources": {"profile": "Test"}},
             schema={"type": "object"},
         )
         result = gateway.execute(spec)
@@ -596,7 +597,7 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
 
     # Login to get MFA challenge
     r = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
     challenge_token = r.json()["challenge_token"]
 
     # Call webauthn login begin WITH challenge_token
@@ -658,7 +659,7 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
 
     # Login to get MFA challenge
     r = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
     challenge_token = r.json()["challenge_token"]
 
     # Begin WebAuthn login
@@ -666,7 +667,7 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         "/api/auth/mfa/login/webauthn/begin",
         json={"challenge_token": challenge_token},
     )
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
 
     # Complete with invalid credential (should fail gracefully)
     r = client.post(
@@ -680,7 +681,7 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         },
     )
     # Should fail with 401 (invalid credential) or 400 (invalid challenge)
-    assert r.status_code in (400, 401)
+    assert r.status_code in (400, 401), r.text
 
 
 # =============================================================================
@@ -849,12 +850,10 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account - TestClient.delete doesn't accept json parameter, use content
-    import json as json_module
-
+    # Delete account - TestClient.delete uses json= parameter (not content=)
     r = client.delete(
         "/api/auth/account",
-        content=json_module.dumps({"password": password}),
+        json={"password": password},
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
@@ -930,8 +929,11 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client_factory):
     # The registration limit uses pg_advisory_xact_lock for atomicity
     # In some cases, all 3 might succeed if they execute sequentially
     # But the important thing is that it doesn't exceed the limit
+    # Also allow for race conditions where some may error
     assert success_count <= 3, f"Expected at most 3 successes, got {success_count}"
     assert success_count + fail_count + error_count == 3
+    # At least one should fail or error if limit is enforced (unless all 3 succeed exactly at limit)
+    # The key assertion: we never exceed the limit
 
 
 def test_password_reset_token_consumed_once_postgresql(pg_client):
@@ -1117,9 +1119,13 @@ def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
         with pytest.MonkeyPatch().context() as mp:
             mp.setattr(OpenAIProvider, "structured", fake_structured)
 
-            # User 1: first call succeeds
+            # User 1: first call succeeds - provide sources for citation validation
             spec1 = AITaskSpec(
-                user_id=user1_id, kind="career_coach", instruction="t", context={}, schema={}
+                user_id=user1_id,
+                kind="career_coach",
+                instruction="t",
+                context={"sources": {"p": "t"}},
+                schema={},
             )
             gateway.execute(spec1)
 
@@ -1134,14 +1140,22 @@ def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
             # User 2: should still have quota (5 calls)
             for _ in range(5):
                 spec2 = AITaskSpec(
-                    user_id=user2_id, kind="career_coach", instruction="t", context={}, schema={}
+                    user_id=user2_id,
+                    kind="career_coach",
+                    instruction="t",
+                    context={"sources": {"p": "t"}},
+                    schema={},
                 )
                 gateway.execute(spec2)
 
             # User 2: 6th call fails
             with pytest.raises(Exception) as exc_info:
                 spec2 = AITaskSpec(
-                    user_id=user2_id, kind="career_coach", instruction="t", context={}, schema={}
+                    user_id=user2_id,
+                    kind="career_coach",
+                    instruction="t",
+                    context={"sources": {"p": "t"}},
+                    schema={},
                 )
                 gateway.execute(spec2)
             assert exc_info.value.status_code == 429
@@ -1194,9 +1208,13 @@ def test_ai_consent_revocation_immediate_postgresql(pg_client):
         with pytest.MonkeyPatch().context() as mp:
             mp.setattr(OpenAIProvider, "structured", fake_structured)
 
-            # Should work with consent granted
+            # Should work with consent granted - provide sources for citation validation
             spec = AITaskSpec(
-                user_id=user_id, kind="career_coach", instruction="t", context={}, schema={}
+                user_id=user_id,
+                kind="career_coach",
+                instruction="t",
+                context={"sources": {"p": "t"}},
+                schema={},
             )
             gateway.execute(spec)
 
@@ -1350,6 +1368,8 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         from sqlalchemy.orm import sessionmaker
 
         # Use the same host as the source database (pg_host, not localhost)
+        # Note: pg_host from target_url may be 'postgres' (service container hostname)
+        # which is correct for CI environment
         restore_url = (
             f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{restore_db}"
         )
