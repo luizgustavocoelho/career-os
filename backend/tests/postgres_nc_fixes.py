@@ -535,23 +535,37 @@ def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
 
             # First call should succeed - provide sources for citation validation
             # Use Advice as schema (Pydantic model) instead of dict
-            spec = AITaskSpec(
+            spec1 = AITaskSpec(
                 user_id=user_id,
                 kind="career_coach",
-                instruction="Test",
-                context={"test": "data", "sources": {"profile": "Test"}},
+                instruction="Test 1",
+                context={"test": "data1", "sources": {"profile": "Test1"}},
                 schema=Advice,
             )
-            result = gateway.execute(spec)
+            result = gateway.execute(spec1)
             assert result.output is not None
 
-            # Second call should succeed (quota = 2)
-            result2 = gateway.execute(spec)
+            # Second call should succeed (quota = 2) - use different context to avoid cache hit
+            spec2 = AITaskSpec(
+                user_id=user_id,
+                kind="career_coach",
+                instruction="Test 2",
+                context={"test": "data2", "sources": {"profile": "Test2"}},
+                schema=Advice,
+            )
+            result2 = gateway.execute(spec2)
             assert result2.output is not None
 
-            # Third call should fail with 429
+            # Third call should fail with 429 - use different context to avoid cache hit
+            spec3 = AITaskSpec(
+                user_id=user_id,
+                kind="career_coach",
+                instruction="Test 3",
+                context={"test": "data3", "sources": {"profile": "Test3"}},
+                schema=Advice,
+            )
             with pytest.raises(Exception) as exc_info:
-                gateway.execute(spec)
+                gateway.execute(spec3)
             from fastapi import HTTPException
 
             assert isinstance(exc_info.value, HTTPException)
@@ -587,8 +601,8 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
         raw_cred_id = secrets.token_bytes(32)
         cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
-        # public_key must be bytes (raw public key), not string
-        dummy_public_key = b"dummy-public-key-bytes-for-testing"
+        # public_key must be string (PEM encoded) for String column in DB
+        dummy_public_key = "dummy-public-key-string-for-testing"
 
         cred = WebAuthnCredential(
             user_id=user_id,
@@ -652,8 +666,8 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         raw_cred_id = secrets.token_bytes(32)
         cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
-        # public_key must be bytes (raw public key), not string
-        dummy_public_key = b"dummy-public-key-bytes-for-testing-2"
+        # public_key must be string (PEM encoded) for String column in DB
+        dummy_public_key = "dummy-public-key-string-for-testing-2"
 
         cred = WebAuthnCredential(
             user_id=user_id,
@@ -795,19 +809,15 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
     endpoints_404_delete = [
         f"/api/profile/skills/{skill_id}",
     ]
-    # Notes, messages, interviews - test isolation via GET list endpoints
-    # (since the application doesn't belong to user 2, owned() will return 404)
-    endpoints_404_get = [
-        f"/api/jobs/{job_id}",
-        f"/api/documents/{doc_id}",
-        f"/api/documents/{doc_id}/download",
-        f"/api/applications/{app_id}/notes",
-        f"/api/applications/{app_id}/messages",
-        f"/api/applications/{app_id}/interviews",
-    ]
-    # Skills supports DELETE (not GET for single skill) - test 404 via DELETE
-    endpoints_404_delete = [
-        f"/api/profile/skills/{skill_id}",
+    # Notes, messages, interviews are POST-only endpoints
+    # Test isolation by trying to CREATE them for another user's application (should return 404 from owned())
+    endpoints_404_post = [
+        (f"/api/applications/{app_id}/notes", {"body": "Test note"}),
+        (f"/api/applications/{app_id}/messages", {"kind": "first_contact"}),
+        (
+            f"/api/applications/{app_id}/interviews",
+            {"title": "Test", "scheduled_at": "2026-01-01T10:00:00Z", "kind": "hr"},
+        ),
     ]
 
     for endpoint in endpoints_404_get:
@@ -817,6 +827,12 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
     for endpoint in endpoints_404_delete:
         r = client2.delete(endpoint)
         assert r.status_code == 404, f"Endpoint {endpoint} should return 404, got {r.status_code}"
+
+    for endpoint, payload in endpoints_404_post:
+        r = client2.post(endpoint, json=payload)
+        assert r.status_code == 404, (
+            f"Endpoint {endpoint} should return 404, got {r.status_code}: {r.text}"
+        )
 
     # User 2 should NOT see User 1's data in listings
     assert client2.get("/api/jobs").json()["total"] == 0
@@ -837,6 +853,8 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
 
 def test_account_deletion_cascades_in_postgresql(pg_client):
     """Test account deletion cascades to all related entities in PostgreSQL."""
+    import json
+
     client = pg_client
     email = f"delete-{uuid.uuid4().hex}@example.com"
     password = "delete-password-123!"
@@ -868,10 +886,10 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account - TestClient.delete uses json= parameter
+    # Delete account - TestClient.delete doesn't accept json=, use content=
     r = client.delete(
         "/api/auth/account",
-        json={"password": password},
+        content=json.dumps({"password": password}),
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
@@ -1142,41 +1160,48 @@ def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
             spec1 = AITaskSpec(
                 user_id=user1_id,
                 kind="career_coach",
-                instruction="t",
-                context={"sources": {"p": "t"}},
+                instruction="t1",
+                context={"sources": {"p": "t1"}},
                 schema=Advice,
             )
             gateway.execute(spec1)
 
-            # User 1: second call fails (quota 1)
+            # User 1: second call fails (quota 1) - use different context to avoid cache hit
+            spec1b = AITaskSpec(
+                user_id=user1_id,
+                kind="career_coach",
+                instruction="t1b",
+                context={"sources": {"p": "t1b"}},
+                schema=Advice,
+            )
             with pytest.raises(Exception) as exc_info:
-                gateway.execute(spec1)
+                gateway.execute(spec1b)
             from fastapi import HTTPException
 
             assert isinstance(exc_info.value, HTTPException)
             assert exc_info.value.status_code == 429
 
-            # User 2: should still have quota (5 calls)
-            for _ in range(5):
+            # User 2: should still have quota (5 calls) - use different contexts to avoid cache hits
+            for i in range(5):
                 spec2 = AITaskSpec(
                     user_id=user2_id,
                     kind="career_coach",
-                    instruction="t",
-                    context={"sources": {"p": "t"}},
+                    instruction=f"t2-{i}",
+                    context={"sources": {"p": f"t2-{i}"}},
                     schema=Advice,
                 )
                 gateway.execute(spec2)
 
-            # User 2: 6th call fails
+            # User 2: 6th call fails - use different context to avoid cache hit
+            spec2b = AITaskSpec(
+                user_id=user2_id,
+                kind="career_coach",
+                instruction="t2-6",
+                context={"sources": {"p": "t2-6"}},
+                schema=Advice,
+            )
             with pytest.raises(Exception) as exc_info:
-                spec2 = AITaskSpec(
-                    user_id=user2_id,
-                    kind="career_coach",
-                    instruction="t",
-                    context={"sources": {"p": "t"}},
-                    schema=Advice,
-                )
-                gateway.execute(spec2)
+                gateway.execute(spec2b)
             assert exc_info.value.status_code == 429
     finally:
         cfg.openai_api_key = original_key
@@ -1307,9 +1332,11 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             db.flush()
             user_id = user.id
 
-            # Add various data
-            ProfileSkill(user_id=user_id, name="Python", level=3)
-            Document(user_id=user_id, name="Test Doc", text="Content")
+            # Add various data - MUST use db.add() to persist
+            skill = ProfileSkill(user_id=user_id, name="Python", level=3)
+            db.add(skill)
+            doc = Document(user_id=user_id, name="Test Doc", text="Content")
+            db.add(doc)
             job_data = JobData(
                 title="Developer",
                 company="Test",
@@ -1319,6 +1346,14 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             job, _ = save_job(db, user_id, job_data)
             analyze(db, user, job)
             db.commit()
+
+            # Verify data was created before backup
+            skills_check = db.scalars(
+                select(ProfileSkill).where(ProfileSkill.user_id == user_id)
+            ).all()
+            assert len(skills_check) == 1, f"Pre-backup: expected 1 skill, got {len(skills_check)}"
+            docs_check = db.scalars(select(Document).where(Document.user_id == user_id)).all()
+            assert len(docs_check) == 1, f"Pre-backup: expected 1 document, got {len(docs_check)}"
 
         # Backup - use postgres host (service container hostname in GitHub Actions)
         backup_file = Path(tmp) / "backup.dump"
