@@ -16,6 +16,9 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -1470,8 +1473,6 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
 
         # Run migrations on restore database to create schema before pg_restore
         # This ensures tables exist for pg_restore to populate
-        from alembic.config import Config
-        from alembic import command
 
         restore_url_for_alembic = (
             f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{restore_db}"
