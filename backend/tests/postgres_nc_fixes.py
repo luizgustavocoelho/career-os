@@ -98,6 +98,16 @@ def pg_client():
 
 
 @pytest.fixture
+def pg_client_factory():
+    """Factory to create new TestClient instances using the PostgreSQL database.
+    Uses the same dependency override as pg_client (module-scoped).
+    """
+    def _create_client():
+        return TestClient(app)
+    return _create_client
+
+
+@pytest.fixture
 def clean_user(pg_client):
     """Create a clean user for each test."""
     # Clear rate limits before creating user
@@ -268,12 +278,16 @@ def test_nc012_totp_encryption_decryption_roundtrip(pg_client):
         db.add(user)
         db.flush()
 
-        # Test multiple encryption rounds
+        # Test multiple encryption rounds (delete previous to avoid unique constraint)
         for _ in range(5):
             plaintext = "JBSWY3DPEHPK3PXP"  # base32 secret
             encrypted = encrypt_secret(plaintext)
             assert encrypted != plaintext
             assert len(encrypted) > 64
+
+            # Delete any existing TOTP secret for this user
+            db.query(TOTPSecret).filter(TOTPSecret.user_id == user.id).delete()
+            db.flush()
 
             # Store in DB
             totp = TOTPSecret(user_id=user.id, secret=encrypted, confirmed_at=now())
@@ -491,6 +505,7 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
             credential_id="test-cred-id",
             public_key="test-public-key",
             sign_count=0,
+            name="Test Credential",
         )
         db.add(cred)
         db.commit()
@@ -545,6 +560,7 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
             credential_id="test-cred-id-2",
             public_key="test-public-key-2",
             sign_count=0,
+            name="Test Credential 2",
         )
         db.add(cred)
         db.commit()
@@ -634,11 +650,11 @@ def test_nc016_validate_production_requires_sendgrid_and_email_from(pg_client):
 # =============================================================================
 
 
-def test_user_isolation_all_entities(pg_client):
+def test_user_isolation_all_entities(pg_client, pg_client_factory):
     """Test user isolation across all private entities in PostgreSQL."""
-    # Create two users
-    client1 = TestClient(app)
-    client2 = TestClient(app)
+    # Create two users with separate clients sharing the same DB
+    client1 = pg_client_factory()
+    client2 = pg_client_factory()
 
     email1 = f"iso1-{uuid.uuid4().hex}@example.com"
     email2 = f"iso2-{uuid.uuid4().hex}@example.com"
@@ -700,7 +716,7 @@ def test_user_isolation_all_entities(pg_client):
 
 def test_account_deletion_cascades_in_postgresql(pg_client):
     """Test account deletion cascades to all related entities in PostgreSQL."""
-    client = TestClient(app)
+    client = pg_client
     email = f"delete-{uuid.uuid4().hex}@example.com"
     password = "delete-password-123!"
 
@@ -759,7 +775,7 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
 # =============================================================================
 
 
-def test_concurrent_registration_respects_limit_postgresql(pg_client):
+def test_concurrent_registration_respects_limit_postgresql(pg_client, pg_client_factory):
     """Test registration limit enforced atomically under concurrency in PostgreSQL."""
 
     from app.config import settings
@@ -769,19 +785,19 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client):
     cfg.registration_limit = 2
 
     def register_user(_):
-        with TestClient(app) as c:
-            return c.post(
-                "/api/auth/register",
-                json={
-                    "name": f"Concurrent {uuid.uuid4().hex[:8]}",
-                    "email": f"concurrent-{uuid.uuid4().hex}@example.com",
-                    "password": "pass-123!",
-                },
-            ).status_code
+        c = pg_client_factory()
+        return c.post(
+            "/api/auth/register",
+            json={
+                "name": f"Concurrent {uuid.uuid4().hex[:8]}",
+                "email": f"concurrent-{uuid.uuid4().hex}@example.com",
+                "password": "pass-123!",
+            },
+        ).status_code
 
     # First user registers (limit 2, so 2 should succeed)
-    with TestClient(app) as c:
-        account(c, f"first-{uuid.uuid4().hex}@example.com")
+    c = pg_client_factory()
+    account(c, f"first-{uuid.uuid4().hex}@example.com")
 
     # Try 2 concurrent registrations - only 1 should succeed (limit=2, 1 already used)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
@@ -793,7 +809,7 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client):
 
 def test_password_reset_token_consumed_once_postgresql(pg_client):
     """Test password reset token can only be used once in PostgreSQL."""
-    client = TestClient(app)
+    client = pg_client
     email = f"token-once-{uuid.uuid4().hex}@example.com"
 
     r = account(client, email)
@@ -832,7 +848,7 @@ def test_password_reset_token_consumed_once_postgresql(pg_client):
 
 def test_email_verification_token_consumed_once_postgresql(pg_client):
     """Test email verification token can only be used once in PostgreSQL."""
-    client = TestClient(app)
+    client = pg_client
     email = f"verify-once-{uuid.uuid4().hex}@example.com"
 
     r = account(client, email)
@@ -897,14 +913,14 @@ def test_backup_code_consumed_once_postgresql(pg_client):
 # =============================================================================
 
 
-def test_ai_quota_per_user_isolation_postgresql(pg_client):
+def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
     """Test AI quotas are isolated per user in PostgreSQL."""
     from app.ai.gateway import AIGateway, AITaskSpec
     from app.models import AIQuota
 
     # Create two users
-    client1 = TestClient(app)
-    client2 = TestClient(app)
+    client1 = pg_client_factory()
+    client2 = pg_client_factory()
 
     email1 = f"aiq1-{uuid.uuid4().hex}@example.com"
     email2 = f"aiq2-{uuid.uuid4().hex}@example.com"
@@ -988,7 +1004,7 @@ def test_ai_consent_revocation_immediate_postgresql(pg_client):
     from app.ai.gateway import AIGateway, AITaskSpec
     from app.models import AIConsent as AIConsentModel
 
-    client = TestClient(app)
+    client = pg_client
     email = f"consent-{uuid.uuid4().hex}@example.com"
 
     r = account(client, email)
@@ -1104,7 +1120,7 @@ def test_backup_restore_synthetic_data_postgresql():
             job_data = JobData(
                 title="Developer",
                 company="Test",
-                description="Python",
+                description="Python developer with SQL experience",
                 source="manual",
             )
             job, _ = save_job(db, user_id, job_data)

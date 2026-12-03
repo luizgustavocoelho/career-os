@@ -21,6 +21,7 @@ from webauthn.helpers.structs import (
 from app.config import settings
 from app.models import BackupCode, TOTPSecret, User, WebAuthnCredential
 from app.security import hasher, now
+from app.security.auth import digest
 from app.security.encryption import decrypt_secret, encrypt_secret
 
 
@@ -52,16 +53,13 @@ def generate_backup_codes(count: int = 10) -> list[str]:
 
 
 def hash_backup_code(code: str) -> str:
-    """Faz hash de um código de backup."""
-    return hasher.hash(code)
+    """Faz hash de um código de backup (SHA-256)."""
+    return digest(code)
 
 
 def verify_backup_code(hashed: str, code: str) -> bool:
-    """Verifica um código de backup contra seu hash."""
-    try:
-        return hasher.verify(hashed, code)
-    except Exception:
-        return False
+    """Verifica um código de backup contra seu hash SHA-256."""
+    return secrets.compare_digest(hashed, digest(code))
 
 
 def create_totp_secret(db: Session, user: User) -> TOTPSecret:
