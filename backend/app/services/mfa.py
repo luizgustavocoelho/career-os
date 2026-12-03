@@ -157,8 +157,13 @@ def verify_webauthn_registration(
 
 def create_webauthn_authentication_options(db: Session, user: User) -> dict:
     """Cria opções de autenticação WebAuthn."""
+    import logging
+    import traceback
+
+    log = logging.getLogger("careeros")
     cfg = settings()
     credentials = db.query(WebAuthnCredential).filter(WebAuthnCredential.user_id == user.id).all()
+    log.debug("Found %d WebAuthn credentials for user %s", len(credentials), user.id)
     # WebAuthn library expects credential_id as bytes, but we store as base64url string
     # PublicKeyCredentialDescriptor defaults type to PublicKeyCredentialType.PUBLIC_KEY
     allow_credentials = []
@@ -169,11 +174,9 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
             # Use default type (PublicKeyCredentialType.PUBLIC_KEY) by omitting the parameter
             allow_credentials.append(PublicKeyCredentialDescriptor(id=cred_id_bytes))
+            log.debug("Added credential descriptor for %s", c.credential_id)
         except Exception as e:
             # Log and skip invalid credential_ids
-            import logging
-
-            log = logging.getLogger("careeros")
             log.warning("Failed to process WebAuthn credential %s: %s", c.credential_id, e)
             pass
 
@@ -183,18 +186,42 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             allow_credentials=allow_credentials if allow_credentials else None,
             user_verification=UserVerificationRequirement.REQUIRED,
         )
+        log.debug("Generated authentication options successfully")
     except UnboundLocalError as e:
         # Re-raise with more context for debugging
-        import logging
-
-        log = logging.getLogger("careeros")
         log.error(
-            "UnboundLocalError in generate_authentication_options: %s, allow_credentials=%s",
+            "UnboundLocalError in generate_authentication_options: %s\nallow_credentials=%s\nTraceback:\n%s",
             e,
             allow_credentials,
+            traceback.format_exc(),
         )
         raise
-    return options_to_json(options)
+    except Exception as e:
+        log.error(
+            "Error in generate_authentication_options: %s\nTraceback:\n%s",
+            e,
+            traceback.format_exc(),
+        )
+        raise
+
+    try:
+        result = options_to_json(options)
+        log.debug("Converted options to JSON successfully")
+        return result
+    except UnboundLocalError as e:
+        log.error(
+            "UnboundLocalError in options_to_json: %s\nTraceback:\n%s",
+            e,
+            traceback.format_exc(),
+        )
+        raise
+    except Exception as e:
+        log.error(
+            "Error in options_to_json: %s\nTraceback:\n%s",
+            e,
+            traceback.format_exc(),
+        )
+        raise
 
 
 def verify_webauthn_authentication(
