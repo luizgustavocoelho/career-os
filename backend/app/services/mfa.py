@@ -169,15 +169,33 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
             # Use default type (PublicKeyCredentialType.PUBLIC_KEY) by omitting the parameter
             allow_credentials.append(PublicKeyCredentialDescriptor(id=cred_id_bytes))
-        except Exception:
-            # Skip invalid credential_ids
+        except Exception as e:
+            # Log and skip invalid credential_ids
+            import logging
+
+            log = logging.getLogger("careeros")
+            log.warning(
+                "Failed to process WebAuthn credential %s: %s", c.credential_id, e
+            )
             pass
 
-    options = generate_authentication_options(
-        rp_id=cfg.webauthn_rp_id or "localhost",
-        allow_credentials=allow_credentials if allow_credentials else None,
-        user_verification=UserVerificationRequirement.REQUIRED,
-    )
+    try:
+        options = generate_authentication_options(
+            rp_id=cfg.webauthn_rp_id or "localhost",
+            allow_credentials=allow_credentials if allow_credentials else None,
+            user_verification=UserVerificationRequirement.REQUIRED,
+        )
+    except UnboundLocalError as e:
+        # Re-raise with more context for debugging
+        import logging
+
+        log = logging.getLogger("careeros")
+        log.error(
+            "UnboundLocalError in generate_authentication_options: %s, allow_credentials=%s",
+            e,
+            allow_credentials,
+        )
+        raise
     return options_to_json(options)
 
 
