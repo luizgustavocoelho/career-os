@@ -723,14 +723,19 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
     assert r.status_code == 200, r.text
 
     # Complete with invalid credential (should fail gracefully)
+    # Schema expects WebAuthn standard format: id, raw_id, response{authenticatorData, clientDataJSON, signature}, type, challenge_token
     r = client.post(
         "/api/auth/mfa/login/webauthn/complete",
         json={
             "challenge_token": challenge_token,
-            "credential_id": "invalid-cred",
-            "authenticator_data": "invalid",
-            "client_data_json": "invalid",
-            "signature": "invalid",
+            "id": "invalid-cred",
+            "raw_id": "invalid-cred",
+            "response": {
+                "authenticatorData": "invalid",
+                "clientDataJSON": "invalid",
+                "signature": "invalid",
+            },
+            "type": "public-key",
         },
     )
     # Should fail with 401 (invalid credential) or 400 (invalid challenge)
@@ -1463,6 +1468,18 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         )
         assert result.returncode == 0, f"Createdb failed: {result.stderr}"
 
+        # Run migrations on restore database to create schema before pg_restore
+        # This ensures tables exist for pg_restore to populate
+        from alembic.config import Config
+        from alembic import command
+
+        restore_url_for_alembic = (
+            f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{restore_db}"
+        )
+        alembic_cfg = Config("alembic.ini")
+        alembic_cfg.set_main_option("sqlalchemy.url", restore_url_for_alembic)
+        command.upgrade(alembic_cfg, "head")
+
         # Restore
         result = subprocess.run(
             [
@@ -1481,7 +1498,7 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             text=True,
             env={**os.environ, "PGPASSWORD": pg_password},
         )
-        assert result.returncode == 0, f"Restore failed: {result.stderr}"
+        assert result.returncode == 0, f"Restore failed: {result.stderr}\nStdout: {result.stdout}"
 
         # Verify restored data
         from sqlalchemy import create_engine
