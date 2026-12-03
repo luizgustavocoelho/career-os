@@ -174,9 +174,7 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             import logging
 
             log = logging.getLogger("careeros")
-            log.warning(
-                "Failed to process WebAuthn credential %s: %s", c.credential_id, e
-            )
+            log.warning("Failed to process WebAuthn credential %s: %s", c.credential_id, e)
             pass
 
     try:
