@@ -48,9 +48,10 @@ def client(database):
 
 def account(client, email="candidate@example.com"):
     # Clear rate limits to avoid 429 errors in tests (only if table exists)
+    from sqlalchemy import inspect
+
     from app.db import SessionLocal
     from app.models import RateLimit
-    from sqlalchemy import inspect
 
     with SessionLocal() as db:
         try:
