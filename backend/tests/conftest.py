@@ -50,10 +50,10 @@ def account(client, email="candidate@example.com"):
     # Clear rate limits to avoid 429 errors in tests (only if table exists)
     from sqlalchemy import inspect
 
-    from app.db import SessionLocal
+    from app.db import SessionLocal as SessionLocalFactory
     from app.models import RateLimit
 
-    with SessionLocal() as db:
+    with SessionLocalFactory() as db:
         try:
             # Check if table exists (migrations may not be applied in SQLite tests)
             inspector = inspect(db.bind)

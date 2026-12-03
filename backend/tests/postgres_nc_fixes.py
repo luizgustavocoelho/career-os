@@ -228,7 +228,9 @@ def test_nc011_password_reset_returns_mfa_challenge_when_enabled(clean_user, pg_
     assert "backup_codes_remaining" in data
     assert "challenge_token" in data
     assert data["mfa_totp_enabled"] is True
-    assert "careeros_session" not in client.cookies
+    # Check response doesn't set session cookie (no Set-Cookie header for careeros_session)
+    set_cookie = r.headers.get("set-cookie", "")
+    assert "careeros_session" not in set_cookie
 
 
 def test_nc011_password_reset_without_mfa_creates_session(clean_user):
@@ -407,6 +409,7 @@ def test_nc013_ai_calls_go_through_gateway(pg_client, clean_user):
 
         for kind in ["career_coach", "analyze_match", "parse_resume"]:
             grant_ai_consent(db, user_id, kind, True)
+        db.commit()  # Explicit commit to ensure consent is visible to other sessions
 
     # Test that AI endpoints return 503 when no key configured (via gateway)
     # This tests the integration path: endpoint -> gateway -> 503
@@ -416,7 +419,7 @@ def test_nc013_ai_calls_go_through_gateway(pg_client, clean_user):
     assert r.status_code == 503, f"Expected 503, got {r.status_code}: {r.text}"
     assert "não configurada" in r.json()["detail"].lower()
 
-    # Test analyze_match endpoint (requires job)
+    # Test analyze_match endpoint (requires job) - uses /semantic for AI analysis
     vacancy = {
         "title": "Python Developer",
         "company": "Test Corp",
@@ -424,7 +427,7 @@ def test_nc013_ai_calls_go_through_gateway(pg_client, clean_user):
         "requirements": [{"skill": "Python", "mandatory": True}],
     }
     job = client.post("/api/jobs", json=vacancy).json()
-    r = client.post(f"/api/jobs/{job['id']}/analyze")
+    r = client.post(f"/api/jobs/{job['id']}/semantic")
     assert r.status_code == 503, f"Expected 503, got {r.status_code}: {r.text}"
 
     # Test parse_resume endpoint (requires document)
@@ -473,6 +476,7 @@ def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
     # Grant consent for career_coach
     with get_session_local() as db:
         grant_ai_consent(db, user_id, "career_coach", True)
+        db.commit()  # Explicit commit to ensure consent is visible to other sessions
 
     # Set API key for this test
     cfg = settings()
@@ -558,10 +562,12 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
         user.mfa_enabled = True
         user.mfa_webauthn_enabled = True
 
-        # Add a WebAuthn credential
+        # Add a WebAuthn credential with valid base64url credential_id
+        import secrets
+
         cred = WebAuthnCredential(
             user_id=user_id,
-            credential_id="test-cred-id",
+            credential_id=secrets.token_urlsafe(32),  # Valid base64url encoded credential ID
             public_key="test-public-key",
             sign_count=0,
             name="Test Credential",
@@ -614,9 +620,11 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         user.mfa_enabled = True
         user.mfa_webauthn_enabled = True
 
+        import secrets
+
         cred = WebAuthnCredential(
             user_id=user_id,
-            credential_id="test-cred-id-2",
+            credential_id=secrets.token_urlsafe(32),
             public_key="test-public-key-2",
             sign_count=0,
             name="Test Credential 2",
@@ -739,9 +747,9 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
     skill_id = skill["id"]
     doc_id = doc["id"]
 
-    # Create an application for user 1 to test application isolation
-    app = client1.post(f"/api/jobs/{job_id}/apply", json={}).json()
-    app_id = app["id"]
+    # Get the application that was automatically created with the job
+    app = client1.get(f"/api/jobs/{job_id}").json()
+    app_id = app["application"]["id"]
 
     # User 2 should NOT access any of User 1's data (all 404)
     endpoints_404 = [
@@ -800,9 +808,9 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     job = client.post("/api/jobs", json=vacancy).json()
     job_id = job["id"]
 
-    # Apply to the job to create an application
-    app = client.post(f"/api/jobs/{job_id}/apply", json={}).json()
-    app_id = app["id"]
+    # Get the application that was automatically created with the job
+    job_detail = client.get(f"/api/jobs/{job_id}").json()
+    app_id = job_detail["application"]["id"]
 
     # Add application notes, messages, interviews
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
