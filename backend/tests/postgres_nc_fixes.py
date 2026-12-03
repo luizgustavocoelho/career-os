@@ -1383,10 +1383,12 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
     from pathlib import Path
 
     with tempfile.TemporaryDirectory(prefix="careeros-backup-test-") as tmp:
-        # Create synthetic data
+        # Create synthetic data - use unique email pattern to avoid collisions with other tests
+        unique_suffix = uuid.uuid4().hex
+        test_email = f"backup-restore-test-{unique_suffix}@example.com"
         with get_session_local() as db:
             user = User(
-                email=f"backup-{uuid.uuid4().hex}@example.com",
+                email=test_email,
                 name="Backup Test",
                 password_hash=hasher.hash("password-123!"),
             )
@@ -1506,8 +1508,8 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
         factory = sessionmaker(bind=engine)
 
         with factory() as db:
-            # Verify user exists - get all users matching pattern
-            users = db.scalars(select(User).where(User.email.like("backup-%@example.com"))).all()
+            # Verify user exists - use the unique suffix from test setup
+            users = db.scalars(select(User).where(User.email.like(f"backup-restore-test-{unique_suffix}@example.com"))).all()
             print(f"DEBUG: All backup users in restored DB: {[(u.id, u.email) for u in users]}")
             assert len(users) == 1, f"Expected exactly 1 backup user, got {len(users)}"
             user = users[0]
