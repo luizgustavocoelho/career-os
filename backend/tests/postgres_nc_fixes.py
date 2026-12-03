@@ -970,7 +970,8 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client_factory):
         db.commit()
 
     # Set registration limit via env var and clear cache
-    os.environ["REGISTRATION_LIMIT"] = "3"
+    limit = 3
+    os.environ["REGISTRATION_LIMIT"] = str(limit)
     os.environ["REGISTRATION_ENABLED"] = "true"
     settings_func.cache_clear()
 
@@ -984,27 +985,49 @@ def test_concurrent_registration_respects_limit_postgresql(pg_client_factory):
                     "email": f"concurrent-{uuid.uuid4().hex}@example.com",
                     "password": "pass-123!",
                 },
+                timeout=10.0,  # Add timeout to prevent hanging
             ).status_code
         except Exception:
+            # Log exception for debugging but return error code
             return 500  # Mark as error
 
-    # Try 3 concurrent registrations - at most 3 should succeed (limit=3)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-        results = list(executor.map(register_user, range(3)))
+    # Try 5 concurrent registrations - at most 3 should succeed (limit=3)
+    # This proves the limit is actually enforced even under contention
+    num_attempts = 5
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_attempts) as executor:
+        futures = [executor.submit(register_user, i) for i in range(num_attempts)]
+        results = []
+        for fut in concurrent.futures.as_completed(futures, timeout=30.0):
+            try:
+                results.append(fut.result())
+            except concurrent.futures.TimeoutError:
+                results.append(500)  # Timeout treated as error
+            except Exception:
+                results.append(500)
 
-    # At most 3 should succeed (201), rest should fail (403) or error (500)
+    # At most `limit` should succeed (201), rest should fail (403) or error (500/503)
     success_count = sum(1 for r in results if r == 201)
     fail_count = sum(1 for r in results if r == 403)
-    error_count = sum(1 for r in results if r == 500)
-    other_count = sum(1 for r in results if r not in (201, 403, 500))
-    # The registration limit uses pg_advisory_xact_lock for atomicity
-    # In some cases, all 3 might succeed if they execute sequentially
-    # But the important thing is that it doesn't exceed the limit
-    # Also allow for race conditions where some may error or return other codes (e.g., 409)
-    assert success_count <= 3, f"Expected at most 3 successes, got {success_count}"
-    # Total attempts should equal 3 (we made 3 concurrent requests)
-    assert success_count + fail_count + error_count + other_count == 3, f"Results: {results}"
-    # The key assertion: we never exceed the limit (success_count <= 3)
+    error_count = sum(1 for r in results if r in (500, 503))
+    other_count = sum(1 for r in results if r not in (201, 403, 500, 503))
+
+    # The key assertion: we never exceed the limit
+    assert success_count <= limit, (
+        f"Expected at most {limit} successes, got {success_count}: {results}"
+    )
+
+    # Total attempts should equal num_attempts
+    assert success_count + fail_count + error_count + other_count == num_attempts, (
+        f"Results: {results}"
+    )
+
+    # At least some requests should have been rejected due to limit (403 or 503)
+    # This proves the limit is actually enforced under concurrency
+    rejected_count = fail_count + error_count
+    assert rejected_count > 0, f"Expected some rejections, got results: {results}"
+
+    # No 500 errors should occur (503 is acceptable for lock contention)
+    assert error_count == 0 or all(r != 500 for r in results), f"Unexpected 500 errors: {results}"
 
 
 def test_password_reset_token_consumed_once_postgresql(pg_client):

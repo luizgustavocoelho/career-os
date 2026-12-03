@@ -94,7 +94,19 @@ def register(
     if cfg.registration_limit:
         # Serialize the count-and-create boundary, including multiple API processes.
         if db.get_bind().dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_xact_lock(1667330655)"))
+            # Use non-blocking advisory lock with retry to avoid deadlocks
+            max_retries = 3
+            for attempt in range(max_retries):
+                result = db.execute(text("SELECT pg_try_advisory_xact_lock(1667330655)")).scalar()
+                if result:
+                    break
+                if attempt == max_retries - 1:
+                    raise HTTPException(
+                        503, "Serviço temporariamente indisponível. Tente novamente."
+                    )
+                import time
+
+                time.sleep(0.1 * (attempt + 1))
         else:
             db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     if not cfg.registration_enabled or (

@@ -237,73 +237,44 @@ def webauthn_login_begin(
     db: Session = Depends(get_db, scope="function"),
 ):
     """Inicia autenticação WebAuthn para login (usa challenge_token do /auth/login)."""
-    import sys
-
-    def debug_print(msg):
-        print(f"[MFA ENDPOINT DEBUG] {msg}", file=sys.stderr, flush=True)
-
-    debug_print("Starting webauthn_login_begin")
     throttle(
         db, "mfa-webauthn-login-begin:" + (request.client.host if request.client else "local"), 10
     )
-    debug_print("Throttle passed")
 
     # Get challenge_token from request body or header
     challenge_token = (
         body.challenge_token if hasattr(body, "challenge_token") and body.challenge_token else None
     )
-    debug_print(f"challenge_token from body: {challenge_token}")
     # Also check for challenge_token in request body as dict
     if not challenge_token:
-        # Try to get from request body directly
         try:
             body_bytes = request.body()
             if body_bytes:
                 body_data = json.loads(body_bytes)
                 challenge_token = body_data.get("challenge_token")
-                debug_print(f"challenge_token from raw body: {challenge_token}")
-        except Exception as e:
-            debug_print(f"Error parsing raw body: {e}")
+        except Exception:
             pass
 
     if not challenge_token:
-        debug_print("No challenge_token, raising 400")
         raise HTTPException(400, "Challenge token obrigatório para login WebAuthn.")
 
     # Validate challenge_token and get user_id
     user_id = _get_and_remove_mfa_login_challenge(challenge_token)
-    debug_print(f"user_id from challenge: {user_id}")
     if not user_id:
         raise HTTPException(400, "Desafio MFA inválido ou expirado. Tente fazer login novamente.")
 
     user = db.get(User, user_id)
-    debug_print(
-        f"user: {user}, mfa_webauthn_enabled: {user.mfa_webauthn_enabled if user else None}"
-    )
     if not user or not user.mfa_webauthn_enabled:
         raise HTTPException(400, "WebAuthn não configurado para este usuário.")
 
     # Store challenge_token back (it was consumed by _get_and_remove_mfa_login_challenge)
     _store_mfa_login_challenge(user_id, challenge_token)
-    debug_print("Stored MFA login challenge back")
 
-    debug_print("Calling create_webauthn_authentication_options")
     options = create_webauthn_authentication_options(db, user)
-    debug_print(f"Got options: {options[:100]}...")
-    debug_print(f"Full options length: {len(options)}")
-    try:
-        parsed = json.loads(options)
-        debug_print(f"Parsed JSON keys: {list(parsed.keys())}")
-        challenge = parsed["challenge"]
-        debug_print(f"Extracted challenge: {challenge}")
-    except Exception as e:
-        debug_print(f"Error parsing options JSON: {type(e).__name__}: {e}")
-        debug_print(f"Options repr: {repr(options)}")
-        raise
+    parsed = json.loads(options)
+    challenge = parsed["challenge"]
     _store_webauthn_login_challenge(challenge_token, user_id, challenge)
-    debug_print("Stored WebAuthn login challenge")
 
-    debug_print("Returning response")
     return {"options": options}
 
 
