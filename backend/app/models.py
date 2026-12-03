@@ -523,7 +523,7 @@ class EmailVerificationToken(Owned, Base):
 
 class TOTPSecret(Owned, Base):
     __tablename__ = "totp_secrets"
-    secret: Mapped[str] = mapped_column(String(64))  # base32 encoded
+    secret: Mapped[str] = mapped_column(String(255))  # Fernet-encrypted base32 secret
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     __table_args__ = (UniqueConstraint("user_id"),)
 

@@ -43,6 +43,7 @@ from app.services.mfa import (
     verify_and_consume_backup_code,
     verify_totp_code,
     verify_webauthn_authentication,
+    get_backup_codes_remaining,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -273,7 +274,9 @@ def password_reset_confirm(
     response: Response,
     db: Session = Depends(get_db, scope="function"),
 ):
-    """Confirma recuperação de senha com token."""
+    """Confirma recuperação de senha com token.
+    Se o usuário tem MFA habilitado, retorna desafio MFA em vez de criar sessão direta.
+    """
     throttle(db, "reset-confirm:" + (request.client.host if request.client else "local"), 10)
 
     token_hash = digest(body.token)
@@ -301,7 +304,22 @@ def password_reset_confirm(
     # Revoga todas as sessões do usuário
     db.execute(delete(SessionToken).where(SessionToken.user_id == user.id))
 
-    # Cria nova sessão
+    # Se MFA habilitado, retorna desafio MFA (não cria sessão)
+    if user.mfa_enabled:
+        challenge_token = secrets.token_urlsafe(32)
+        _store_mfa_login_challenge(user.id, challenge_token)
+
+        backup_codes_remaining = get_backup_codes_remaining(db, user)
+
+        return MFALoginChallenge(
+            user_id=user.id,
+            mfa_totp_enabled=user.mfa_totp_enabled,
+            mfa_webauthn_enabled=user.mfa_webauthn_enabled,
+            backup_codes_remaining=backup_codes_remaining,
+            challenge_token=challenge_token,
+        )
+
+    # Sem MFA, cria sessão direta
     return create_session(db, user, response)
 
 

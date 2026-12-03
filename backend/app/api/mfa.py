@@ -1,11 +1,12 @@
 import json
+import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import TOTPSecret
+from app.models import TOTPSecret, User
 from app.schemas import (
     MFADisable,
     MFASetupTOTPResponse,
@@ -17,8 +18,11 @@ from app.schemas import (
     MFAWebAuthnRegisterComplete,
 )
 from app.security import (
+    COOKIE,
     check_password,
+    create_session,
     current_user,
+    digest,
     now,
     throttle,
 )
@@ -40,8 +44,11 @@ from app.services.mfa import (
 
 router = APIRouter(prefix="/auth/mfa", tags=["mfa"])
 
-# Armazenamento temporário de desafios WebAuthn (em produção usar Redis ou banco)
+# Armazenamento temporário de desafios WebAuthn para usuários autenticados (setup)
 _webauthn_challenges: dict[str, tuple[str, datetime]] = {}
+
+# Armazenamento temporário de desafios WebAuthn para login (challenge_token -> (user_id, challenge, expires))
+_webauthn_login_challenges: dict[str, tuple[str, str, datetime]] = {}
 
 
 def _store_challenge(user_id: str, challenge: str) -> None:
@@ -190,7 +197,7 @@ def webauthn_authenticate_begin(
     user=Depends(current_user),
     db: Session = Depends(get_db, scope="function"),
 ):
-    """Inicia autenticação WebAuthn."""
+    """Inicia autenticação WebAuthn (para usuário já autenticado - setup)."""
     throttle(
         db, "mfa-webauthn-authenticate:" + (request.client.host if request.client else "local"), 10
     )
@@ -203,6 +210,112 @@ def webauthn_authenticate_begin(
     _store_challenge(user.id, challenge)
 
     return {"options": options}
+
+
+# --- WebAuthn endpoints for LOGIN (using challenge_token, not current_user) ---
+
+
+def _store_webauthn_login_challenge(challenge_token: str, user_id: str, challenge: str) -> None:
+    """Armazena desafio WebAuthn para login com expiração de 5 minutos."""
+    _webauthn_login_challenges[challenge_token] = (user_id, challenge, now() + timedelta(minutes=5))
+
+
+def _get_and_remove_webauthn_login_challenge(challenge_token: str) -> tuple[str, str] | None:
+    """Recupera e remove desafio WebAuthn para login se não expirado."""
+    if challenge_token not in _webauthn_login_challenges:
+        return None
+    user_id, challenge, expires_at = _webauthn_login_challenges[challenge_token]
+    if now() > expires_at:
+        del _webauthn_login_challenges[challenge_token]
+        return None
+    del _webauthn_login_challenges[challenge_token]
+    return (user_id, challenge)
+
+
+@router.post("/login/webauthn/begin")
+def webauthn_login_begin(
+    body: MFAWebAuthnAuthenticateBegin,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Inicia autenticação WebAuthn para login (usa challenge_token do /auth/login)."""
+    throttle(
+        db, "mfa-webauthn-login-begin:" + (request.client.host if request.client else "local"), 10
+    )
+
+    # Get challenge_token from request body or header
+    challenge_token = body.challenge_token if hasattr(body, 'challenge_token') and body.challenge_token else None
+    # Also check for challenge_token in request body as dict
+    if not challenge_token:
+        # Try to get from request body directly
+        import json
+        try:
+            body_bytes = request.body()
+            if body_bytes:
+                body_data = json.loads(body_bytes)
+                challenge_token = body_data.get("challenge_token")
+        except Exception:
+            pass
+
+    if not challenge_token:
+        raise HTTPException(400, "Challenge token obrigatório para login WebAuthn.")
+
+    # Validate challenge_token and get user_id
+    user_id = _get_and_remove_mfa_login_challenge(challenge_token)
+    if not user_id:
+        raise HTTPException(400, "Desafio MFA inválido ou expirado. Tente fazer login novamente.")
+
+    user = db.get(User, user_id)
+    if not user or not user.mfa_webauthn_enabled:
+        raise HTTPException(400, "WebAuthn não configurado para este usuário.")
+
+    # Store challenge_token back (it was consumed by _get_and_remove_mfa_login_challenge)
+    _store_mfa_login_challenge(user_id, challenge_token)
+
+    options = create_webauthn_authentication_options(db, user)
+    challenge = json.loads(options)["challenge"]
+    _store_webauthn_login_challenge(challenge_token, user_id, challenge)
+
+    return {"options": options}
+
+
+@router.post("/login/webauthn/complete")
+def webauthn_login_complete(
+    body: MFAWebAuthnAuthenticateComplete,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+):
+    """Completa autenticação WebAuthn para login."""
+    throttle(
+        db,
+        "mfa-webauthn-login-complete:" + (request.client.host if request.client else "local"),
+        10,
+    )
+
+    challenge_token = body.challenge_token
+    if not challenge_token:
+        raise HTTPException(400, "Challenge token obrigatório.")
+
+    # Get and validate WebAuthn challenge
+    challenge_data = _get_and_remove_webauthn_login_challenge(challenge_token)
+    if not challenge_data:
+        raise HTTPException(400, "Desafio WebAuthn expirado ou inválido. Tente novamente.")
+    user_id, challenge = challenge_data
+
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(400, "Usuário não encontrado.")
+
+    cred = verify_webauthn_authentication(db, user, body.model_dump(), challenge)
+    if not cred:
+        raise HTTPException(401, "Autenticação WebAuthn falhou.")
+
+    # Also consume the MFA login challenge
+    _get_and_remove_mfa_login_challenge(challenge_token)
+
+    # Create session
+    return create_session(db, user, response)
 
 
 @router.post("/webauthn/authenticate/complete")

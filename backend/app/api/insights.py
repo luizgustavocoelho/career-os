@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.ai.provider import career_coach
+from app.ai.gateway import career_coach
 from app.config import settings
 from app.db import get_db
 from app.models import (

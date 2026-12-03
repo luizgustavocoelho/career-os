@@ -229,7 +229,14 @@ class AIGateway:
                 f"Consentimento não concedido para a operação de IA: {spec.kind}.",
             )
 
-        # 3. Check quota
+        # 3. Check API key availability (must be before quota to return 503 not 429)
+        if not self.cfg.openai_api_key:
+            raise HTTPException(
+                503,
+                "IA não configurada. Defina OPENAI_API_KEY no arquivo .env da raiz e reinicie a API.",
+            )
+
+        # 4. Check quota
         quota = self._get_quota(user_id, spec.kind)
         self._check_quota(quota)
 

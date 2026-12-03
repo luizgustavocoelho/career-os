@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.provider import parse_resume
+from app.ai.gateway import parse_resume
 from app.config import settings
 from app.db import get_db
 from app.domain.parsers import local_resume, pdf_text

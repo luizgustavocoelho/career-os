@@ -627,7 +627,7 @@ class MFAWebAuthnRegisterComplete(Schema):
 
 
 class MFAWebAuthnAuthenticateBegin(Schema):
-    pass
+    challenge_token: str | None = None  # Required for login flow
 
 
 class MFAWebAuthnAuthenticateComplete(Schema):
@@ -635,6 +635,7 @@ class MFAWebAuthnAuthenticateComplete(Schema):
     raw_id: str
     response: dict
     type: str = "public-key"
+    challenge_token: str  # Required for login flow
 
 
 class MFAStatus(Schema):

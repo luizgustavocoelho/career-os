@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.provider import generate_message, prepare_interview
+from app.ai.gateway import generate_message, prepare_interview
 from app.db import get_db
 from app.domain.pipeline import STATES, WAITING, change_status, event, schedule
 from app.models import (

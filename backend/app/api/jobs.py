@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.ai.provider import analyze_match, parse_job
+from app.ai.gateway import analyze_match, parse_job
 from app.db import get_db
 from app.domain.parsers import local_job
 from app.domain.skills import canonical_url, fingerprint, normalize

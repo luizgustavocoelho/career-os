@@ -55,6 +55,15 @@ class Settings(BaseSettings):
                 raise RuntimeError("Production requires HTTPS and COOKIE_SECURE=true")
             if not self.database_url.startswith("postgresql"):
                 raise RuntimeError("Production requires PostgreSQL")
+            if not self.encryption_key:
+                raise RuntimeError("Production requires ENCRYPTION_KEY (32 bytes base64)")
+            if not self.sendgrid_api_key:
+                raise RuntimeError("Production requires SENDGRID_API_KEY for transactional emails")
+            if not self.email_from or not self.email_from.strip():
+                raise RuntimeError("Production requires EMAIL_FROM address")
+            # Validate encryption key format (base64 encoded 32 bytes = 44 chars)
+            if len(self.encryption_key) != 44:
+                raise RuntimeError("ENCRYPTION_KEY must be 32 bytes base64 encoded (44 characters)")
 
 
 @lru_cache

@@ -156,8 +156,10 @@ export default function Login() {
     setError("");
     setMfaSubmitting(true);
     try {
-      // Use the existing WebAuthn authentication flow
-      const optionsRes = await post<{ options: string }>("/auth/mfa/webauthn/authenticate/begin", {});
+      // Use the new WebAuthn login flow (challenge_token-based, not current_user)
+      const optionsRes = await post<{ options: string }>("/auth/mfa/login/webauthn/begin", {
+        challenge_token: mfaChallenge.challenge_token,
+      });
       const options = JSON.parse(optionsRes.options);
       const credential = await navigator.credentials.get({ publicKey: options });
       if (!credential) throw new Error("Autenticação WebAuthn cancelada.");
@@ -180,9 +182,8 @@ export default function Login() {
         type: pkCredential.type,
       };
 
-      const u = await post<User>("/auth/login/mfa", {
+      const u = await post<User>("/auth/mfa/login/webauthn/complete", {
         challenge_token: mfaChallenge.challenge_token,
-        method: "webauthn",
         credential: credentialData,
       });
       setMfaChallenge(null);
