@@ -24,6 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests.conftest import account
 
+# Disable rate limiting for tests
+os.environ["REGISTRATION_LIMIT"] = "0"
+
 target_url = os.environ.get("DATABASE_URL", "")
 if not target_url.startswith("postgresql") or "careeros_test" not in target_url:
     raise SystemExit("Requires isolated PostgreSQL careeros_test database")
@@ -61,6 +64,14 @@ from app.services.mfa import (  # noqa: E402
 @pytest.fixture(scope="module")
 def pg_client():
     """Create test client with PostgreSQL database."""
+    # Disable rate limiting for tests - directly modify cached settings
+    from app.config import settings as settings_func
+
+    cfg = settings_func()
+    cfg.registration_limit = 0
+    cfg.registration_enabled = True
+    cfg.openai_api_key = ""
+
     # Override get_db to use the PostgreSQL test database
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -89,6 +100,12 @@ def pg_client():
 @pytest.fixture
 def clean_user(pg_client):
     """Create a clean user for each test."""
+    # Clear rate limits before creating user
+    with SessionLocal() as db:
+        from app.models import RateLimit
+        db.execute(RateLimit.__table__.delete())
+        db.commit()
+
     email = f"nc-test-{uuid.uuid4().hex}@example.com"
     password = "nc-test-password-123!"
     user_data = account(pg_client, email)
