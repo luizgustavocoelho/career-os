@@ -20,7 +20,7 @@ from webauthn.helpers.structs import (
 
 from app.config import settings
 from app.models import BackupCode, TOTPSecret, User, WebAuthnCredential
-from app.security import hasher, now
+from app.security import now
 from app.security.auth import digest
 from app.security.encryption import decrypt_secret, encrypt_secret
 
