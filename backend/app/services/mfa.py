@@ -16,6 +16,7 @@ from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     COSEAlgorithmIdentifier,
     PublicKeyCredentialDescriptor,
+    PublicKeyCredentialType,
     ResidentKeyRequirement,
     UserVerificationRequirement,
 )
@@ -167,7 +168,9 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             cred_id_b64 = c.credential_id + "=" * (-len(c.credential_id) % 4)
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
             allow_credentials.append(
-                PublicKeyCredentialDescriptor(id=cred_id_bytes, type="public-key")
+                PublicKeyCredentialDescriptor(
+                    id=cred_id_bytes, type=PublicKeyCredentialType.PUBLIC_KEY
+                )
             )
         except Exception:
             # Skip invalid credential_ids
