@@ -1,3 +1,4 @@
+import base64
 import secrets
 
 import pyotp
@@ -135,9 +136,12 @@ def verify_webauthn_registration(
         require_user_verification=True,
     )
 
+    # Store credential_id as base64url string (without padding)
+    cred_id_b64url = base64.urlsafe_b64encode(verification.credential_id).decode().rstrip("=")
+
     webauthn_cred = WebAuthnCredential(
         user_id=user.id,
-        credential_id=verification.credential_id,
+        credential_id=cred_id_b64url,
         public_key=verification.credential_public_key,
         sign_count=verification.sign_count,
         aaguid=verification.aaguid,
@@ -154,11 +158,21 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
     """Cria opções de autenticação WebAuthn."""
     cfg = settings()
     credentials = db.query(WebAuthnCredential).filter(WebAuthnCredential.user_id == user.id).all()
-    allow_credentials = [{"id": c.credential_id, "type": "public-key"} for c in credentials]
+    # WebAuthn library expects credential_id as bytes, but we store as base64url string
+    allow_credentials = []
+    for c in credentials:
+        try:
+            # Decode base64url (add padding if needed)
+            cred_id_b64 = c.credential_id + "=" * (-len(c.credential_id) % 4)
+            cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
+            allow_credentials.append({"id": cred_id_bytes, "type": "public-key"})
+        except Exception:
+            # Skip invalid credential_ids
+            pass
 
     options = generate_authentication_options(
         rp_id=cfg.webauthn_rp_id or "localhost",
-        allow_credentials=allow_credentials,
+        allow_credentials=allow_credentials if allow_credentials else None,
         user_verification=UserVerificationRequirement.REQUIRED,
     )
     return options_to_json(options)
@@ -172,11 +186,15 @@ def verify_webauthn_authentication(
 ) -> WebAuthnCredential | None:
     """Verifica autenticação WebAuthn."""
     cfg = settings()
+    # The credential["id"] from the client is base64url encoded (string)
+    # We need to match it with our stored base64url string
+    cred_id = credential["id"]
+
     stored_cred = (
         db.query(WebAuthnCredential)
         .filter(
             WebAuthnCredential.user_id == user.id,
-            WebAuthnCredential.credential_id == credential["id"],
+            WebAuthnCredential.credential_id == cred_id,
         )
         .first()
     )
