@@ -33,6 +33,7 @@ if not target_url.startswith("postgresql") or "careeros_test" not in target_url:
 from app import worker  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import get_db  # noqa: E402
+from app.domain.skills import normalize as normalize_skill  # noqa: E402
 from app.main import app as fastapi_app  # noqa: E402
 
 
@@ -592,22 +593,37 @@ def test_nc014_webauthn_login_begin_requires_challenge_token(pg_client, clean_us
         user.mfa_enabled = True
         user.mfa_webauthn_enabled = True
 
-        # Add a WebAuthn credential with valid base64url credential_id
+        # Add a WebAuthn credential with valid base64url credential_id and COSE public_key
         import base64
         import secrets
 
+        import cbor2
+
         # WebAuthn credential_id must be base64url encoded (no padding)
-        # Use raw bytes then encode to base64url
         raw_cred_id = secrets.token_bytes(32)
         cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
-        # public_key must be string (PEM encoded) for String column in DB
-        dummy_public_key = "dummy-public-key-string-for-testing"
+        # Generate a valid COSE public key for ES256 (P-256)
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        public_key = private_key.public_key()
+        numbers = public_key.public_numbers()
+        x = numbers.x.to_bytes(32, "big")
+        y = numbers.y.to_bytes(32, "big")
+        cose_key = {
+            1: 2,  # kty: EC2
+            3: -7,  # alg: ES256
+            -1: 1,  # crv: P-256
+            -2: x,
+            -3: y,
+        }
+        public_key_cose = base64.b64encode(cbor2.dumps(cose_key)).decode()
 
         cred = WebAuthnCredential(
             user_id=user_id,
             credential_id=cred_id_b64url,
-            public_key=dummy_public_key,
+            public_key=public_key_cose,
             sign_count=0,
             name="Test Credential",
         )
@@ -662,17 +678,32 @@ def test_nc014_webauthn_login_complete_validates_challenge(pg_client, clean_user
         import base64
         import secrets
 
+        import cbor2
+        from cryptography.hazmat.primitives.asymmetric import ec
+
         # WebAuthn credential_id must be base64url encoded (no padding)
         raw_cred_id = secrets.token_bytes(32)
         cred_id_b64url = base64.urlsafe_b64encode(raw_cred_id).decode().rstrip("=")
 
-        # public_key must be string (PEM encoded) for String column in DB
-        dummy_public_key = "dummy-public-key-string-for-testing-2"
+        # Generate a valid COSE public key for ES256 (P-256)
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        public_key = private_key.public_key()
+        numbers = public_key.public_numbers()
+        x = numbers.x.to_bytes(32, "big")
+        y = numbers.y.to_bytes(32, "big")
+        cose_key = {
+            1: 2,  # kty: EC2
+            3: -7,  # alg: ES256
+            -1: 1,  # crv: P-256
+            -2: x,
+            -3: y,
+        }
+        public_key_cose = base64.b64encode(cbor2.dumps(cose_key)).decode()
 
         cred = WebAuthnCredential(
             user_id=user_id,
             credential_id=cred_id_b64url,
-            public_key=dummy_public_key,
+            public_key=public_key_cose,
             sign_count=0,
             name="Test Credential 2",
         )
@@ -837,7 +868,8 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
     # User 2 should NOT see User 1's data in listings
     assert client2.get("/api/jobs").json()["total"] == 0
     assert client2.get("/api/documents").json() == []
-    assert client2.get("/api/profile/skills").json() == []
+    # Skills are returned in profile endpoint
+    assert client2.get("/api/profile").json()["skills"] == []
     assert client2.get("/api/analytics").json()["applications"] == 0
 
     # User 1 should still access their data
@@ -853,7 +885,6 @@ def test_user_isolation_all_entities(pg_client, pg_client_factory):
 
 def test_account_deletion_cascades_in_postgresql(pg_client):
     """Test account deletion cascades to all related entities in PostgreSQL."""
-    import json
 
     client = pg_client
     email = f"delete-{uuid.uuid4().hex}@example.com"
@@ -886,10 +917,10 @@ def test_account_deletion_cascades_in_postgresql(pg_client):
     client.post(f"/api/applications/{app_id}/notes", json={"body": "Private note"})
     client.post(f"/api/applications/{app_id}/messages", json={"kind": "first_contact"})
 
-    # Delete account - TestClient.delete doesn't accept json=, use content=
+    # Delete account - TestClient.delete accepts json=
     r = client.delete(
         "/api/auth/account",
-        content=json.dumps({"password": password}),
+        json={"password": password},
         headers=delete_headers,
     )
     assert r.status_code == 200, r.text
@@ -1119,19 +1150,19 @@ def test_ai_quota_per_user_isolation_postgresql(pg_client, pg_client_factory):
 
     try:
         with get_session_local() as db:
-            # User 1: quota 1 call
+            # User 1: quota 1 call - use plan="default" to match gateway default
             q1 = AIQuota(
                 user_id=user1_id,
                 kind="career_coach",
-                plan="daily",
+                plan="default",
                 limit_calls=1,
                 limit_tokens=1000,
             )
-            # User 2: quota 5 calls
+            # User 2: quota 5 calls - use plan="default" to match gateway default
             q2 = AIQuota(
                 user_id=user2_id,
                 kind="career_coach",
-                plan="daily",
+                plan="default",
                 limit_calls=5,
                 limit_tokens=1000,
             )
@@ -1333,7 +1364,9 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
             user_id = user.id
 
             # Add various data - MUST use db.add() to persist
-            skill = ProfileSkill(user_id=user_id, name="Python", level=3)
+            skill = ProfileSkill(
+                user_id=user_id, name="Python", level=3, normalized=normalize_skill("Python")
+            )
             db.add(skill)
             doc = Document(user_id=user_id, name="Test Doc", text="Content")
             db.add(doc)
