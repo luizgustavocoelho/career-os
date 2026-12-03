@@ -256,8 +256,6 @@ def webauthn_login_begin(
     # Also check for challenge_token in request body as dict
     if not challenge_token:
         # Try to get from request body directly
-        import json
-
         try:
             body_bytes = request.body()
             if body_bytes:
