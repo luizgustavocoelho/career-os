@@ -160,22 +160,15 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
     cfg = settings()
     credentials = db.query(WebAuthnCredential).filter(WebAuthnCredential.user_id == user.id).all()
     # WebAuthn library expects credential_id as bytes, but we store as base64url string
+    # PublicKeyCredentialDescriptor defaults type to PublicKeyCredentialType.PUBLIC_KEY
     allow_credentials = []
     for c in credentials:
         try:
             # Decode base64url (add padding if needed)
             cred_id_b64 = c.credential_id + "=" * (-len(c.credential_id) % 4)
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
-            # Get credential type - try enum first, fallback to string
-            try:
-                from webauthn.helpers.structs import PublicKeyCredentialType
-
-                cred_type = PublicKeyCredentialType.PUBLIC_KEY
-            except Exception:
-                cred_type = "public-key"
-            allow_credentials.append(
-                PublicKeyCredentialDescriptor(id=cred_id_bytes, type=cred_type)
-            )
+            # Use default type (PublicKeyCredentialType.PUBLIC_KEY) by omitting the parameter
+            allow_credentials.append(PublicKeyCredentialDescriptor(id=cred_id_bytes))
         except Exception:
             # Skip invalid credential_ids
             pass
