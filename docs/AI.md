@@ -109,3 +109,77 @@ Faz uma única chamada pequena com o modelo configurado, schema `{status: "ok"}`
 | `DELETE /api/ai/gateway/evaluations/{id}` | Deletar avaliação | User |
 | `GET /api/ai/gateway/usage/stats` | Estatísticas de uso (30d) | User |
 | `GET /api/ai/gateway/usage/recent` | Uso recente | User |
+
+---
+
+## Segunda Auditoria (NC-011 a NC-019) — Impacto na IA
+
+### NC-011: Password Reset Respeita MFA
+- **Impacto**: Nenhum direto na IA. MFA challenge retornado no reset impede sessão sem MFA; IA só disponível após login completo (incluindo MFA se habilitado).
+
+### NC-012: TOTP Encryption PostgreSQL
+- **Impacto**: Nenhum direto na IA. Segredos TOTP criptografados compatíveis com PostgreSQL não afetam gateway.
+
+### NC-013: AI Centralization Completa ✅ **CRÍTICO**
+- **Problema**: 4 arquivos de API (`applications.py`, `insights.py`, `jobs.py`, `documents.py`) importavam funções IA de `app.ai.provider` (bypass do gateway).
+- **Correção**: Todos os imports atualizados para `app.ai.gateway`. Gateway `execute()` agora verifica `OPENAI_API_KEY` **antes** de validar quota — retorna **503** (Service Unavailable) se chave ausente, não 502.
+- **Arquivos**:
+  - `backend/app/api/applications.py` → `from app.ai.gateway import generate_message, prepare_interview`
+  - `backend/app/api/insights.py` → `from app.ai.gateway import career_coach`
+  - `backend/app/api/jobs.py` → `from app.ai.gateway import analyze_match, parse_job`
+  - `backend/app/api/documents.py` → `from app.ai.gateway import parse_resume`
+  - `backend/app/ai/gateway.py` (linhas 222-235): Check de API key antes de quota
+- **Resultado**: Todas chamadas IA passam por gateway (custo, consentimento, cache, kill switch, avaliações). Zero bypass.
+
+### NC-014: WebAuthn Login
+- **Impacto**: Nenhum direto na IA. WebAuthn login completo não afeta gateway.
+
+### NC-015: Email Recovery/Verification
+- **Impacto**: Nenhum direto na IA. Páginas funcionais não afetam gateway.
+
+### NC-016: Production Config Validation
+- **Impacto**: `OPENAI_API_KEY` agora **validada** no gateway (retorna 503) e em `validate_production()` (falha startup se ausente em produção).
+- **Deploy**: Configure `OPENAI_API_KEY` antes de ativar IA em produção.
+
+### NC-017: E2E Coverage
+- **Impacto**: Testes de IA (coach, prepare_interview, career_coach) pulados em E2E sem chave real. Testes backend usam mocks/fixtures.
+
+### NC-018: Operational Security
+- **Impacto IA**: 
+  - **Logs**: Nenhum prompt, contexto, resposta ou token em logs (apenas request_id, latência, tokens, modelo, pass/fail).
+  - **Consentimento**: Verificado **antes** de cada chamada via `check_ai_consent()` — revogação imediata.
+  - **Cache**: Chave SHA-256 inclui `prompt_version` + `schema_version` — invalidação automática em mudanças.
+  - **Kill Switch**: Admin pode desabilitar IA globalmente (`/api/ai/gateway/kill-switch`) — retorna 503 com motivo.
+  - **Dados**: Contexto minimizado (remove telefone, e-mail, salário pessoal) antes de enviar ao provider.
+  - **store=False**: Respostas não armazenadas pelo provider OpenAI.
+
+### NC-019: Git Consistency
+- **Impacto**: Nenhum — mudança organizacional interna.
+
+---
+
+## Validação de IA em Produção (RC3)
+
+### Checklist IA
+- [ ] `OPENAI_API_KEY` configurada e válida (teste: `GET /api/ai/gateway/quotas` retorna 200)
+- [ ] `AI_MODEL` com Structured Outputs habilitado na conta (padrão: `gpt-4.1-mini`)
+- [ ] `AI_DAILY_LIMIT` configurado (padrão: 30 chamadas/dia)
+- [ ] Consentimento granular funcional (UI → `POST /api/ai/consent` → gateway verifica)
+- [ ] Kill switch desabilitado (`GET /api/ai/gateway/kill-switch` → `enabled: false`)
+- [ ] Tabela de custos populada para modelo usado (`POST /api/ai/gateway/cost-table` admin)
+- [ ] Cache funcionando (chamadas repetidas → cache hit, sem cobrança duplicada)
+- [ ] Avaliações rodando (`POST /api/ai/gateway/evaluations/{id}/run`)
+- [ ] Estatísticas de uso coletadas (`GET /api/ai/gateway/usage/stats`)
+
+### Comportamento de Falha
+| Cenário | Resposta Gateway | Código |
+|---|---|---|
+| `OPENAI_API_KEY` ausente | `"AI unavailable: OPENAI_API_KEY not configured"` | 503 |
+| Kill switch ativo | `"AI disabled: <reason>"` | 503 |
+| Consentimento revogado | `"AI consent required for <kind>"` | 403 |
+| Quota excedida | `"Quota exceeded for <kind>/<plan>"` | 429 |
+| Provider erro (rate limit, auth) | Erro mapeado do provider | 502 |
+| Timeout (>75s) | `"AI request timeout"` | 504 |
+| Schema validation falha | `"Invalid AI response"` | 502 |
+
+**Importante**: Gateway **nunca** retorna erro genérico 500 para falhas de IA — sempre código semântico + mensagem útil.

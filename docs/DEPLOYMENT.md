@@ -39,13 +39,26 @@ openssl rand -base64 32
 ```
 
 **Variáveis obrigatórias em produção (validadas no startup via `settings().validate_production()`):**
-- `ENCRYPTION_KEY`: 32 bytes base64 - obrigatório para criptografia de segredos TOTP em repouso
+- `ENCRYPTION_KEY`: 32 bytes base64 (**exatamente 44 caracteres**) - obrigatório para criptografia de segredos TOTP em repouso
 - `SENDGRID_API_KEY`: Chave SendGrid para e-mail transacional (recuperação de senha, verificação de e-mail)
-- `EMAIL_FROM`: Endereço remetente verificado no SendGrid (ex: noreply@seudominio.com)
+- `EMAIL_FROM`: Endereço remetente verificado no SendGrid (ex: noreply@seudominio.com) - formato email validado
 - `COOKIE_SECURE=true`
 - `DATABASE_URL` deve ser PostgreSQL
 - `APP_ORIGIN` deve ser HTTPS
 - `OPENAI_API_KEY` para funcionalidades IA
+- `APP_NAME`: Nome da aplicação para emissor TOTP (padrão: CareerOS)
+
+**Validação rigorosa (NC-016):**
+```python
+# backend/app/config.py - validate_production()
+if len(self.encryption_key) != 44:
+    raise RuntimeError("ENCRYPTION_KEY must be 32 bytes base64 encoded (44 characters)")
+if not self.sendgrid_api_key:
+    raise RuntimeError("Production requires SENDGRID_API_KEY for transactional emails")
+if not self.email_from or not self.email_from.strip():
+    raise RuntimeError("Production requires EMAIL_FROM address")
+```
+Falha rápida no startup com mensagens claras se configuração crítica ausente.
 
 5. Valide e suba:
 
@@ -130,3 +143,78 @@ O padrão sem flags é dry-run. As contagens por tabela são exibidas sem valore
 5. Aponte DATABASE_URL da instalação de destino para PostgreSQL, reinicie API/worker, faça login e confirme documentos, vagas e timeline. Preserve o SQLite original e seu backup até validar recuperação.
 
 A ferramenta usa memória proporcional aos dados por tabela; foi projetada para instalação pessoal. Backups, snapshot temporário e banco de destino incluem autenticação e documentos; proteja o disco. O arquivo SQLite original é aberto em modo somente leitura.
+
+---
+
+## Segunda Auditoria (NC-011 a NC-019) — Impacto no Deploy
+
+### NC-011: Password Reset + MFA
+- **Impacto**: Nenhum — mudança comportamental interna. Reset de senha agora exige MFA se habilitado. Testado em CI.
+- **Deploy**: Sem alteração de configuração.
+
+### NC-012: TOTP Secret Field Expansion
+- **Impacto**: Migração `09f71a2e4ca7` expande `TOTPSecret.secret` para 255 chars.
+- **Deploy**: `alembic upgrade head` aplica automaticamente. Usa `batch_alter_table()` compatível com PostgreSQL. Backup automático antes do upgrade no `start-local.ps1`.
+
+### NC-013: AI Centralization
+- **Impacto**: Todas chamadas IA passam por gateway. `OPENAI_API_KEY` obrigatória para funcionalidades IA.
+- **Deploy**: Gateway retorna 503 se chave ausente (não 502). Verifique `OPENAI_API_KEY` em produção.
+
+### NC-014: WebAuthn Login
+- **Impacto**: Endpoints de login WebAuthn implementados. Credenciais existentes funcionam sem migração.
+- **Deploy**: Sem alteração de configuração. HTTPS obrigatório para WebAuthn (já exigido em produção).
+
+### NC-015: Email Recovery/Verification Pages
+- **Impacto**: Páginas `/reset-password` e `/verify-email` funcionais com server/client component split.
+- **Deploy**: `SENDGRID_API_KEY` e `EMAIL_FROM` agora **obrigatórios** em produção (NC-016). Dev usa log em arquivo.
+
+### NC-016: Production Config Validation
+- **Impacto**: `validate_production()` agora valida formato `ENCRYPTION_KEY` (44 chars), exige `SENDGRID_API_KEY` e `EMAIL_FROM`.
+- **Deploy**: **Crítico** — produção falha no startup se variáveis ausentes ou inválidas. Gere `ENCRYPTION_KEY` com `openssl rand -base64 32`. Configure SendGrid antes do deploy.
+
+### NC-017: E2E Coverage
+- **Impacto**: Testes expandidos (4 passing, 19 skipped). Jooble tests pulados sem API key.
+- **Deploy**: CI executa testes sem Jooble. Para testes completos, configure `JOOBLE_API_KEY` e `JOOBLE_REGION`.
+
+### NC-018: Operational Security
+- **Impacto**: Revisão completa — nenhum segredo em logs, challenges efêmeros, backup codes hashed, retenção automatizada.
+- **Deploy**: `requirements.lock` e `package-lock.json` sincronizados. `npm audit` limpo. Validação produção reforçada.
+
+### NC-019: Git Consistency
+- **Impacto**: `backend/app/security.py` removido; package `security/` com `auth.py` e `encryption.py` mantido.
+- **Deploy**: Sem impacto — mudança interna de organização de código.
+
+---
+
+## Checklist de Lançamento Atualizado (RC3)
+
+### Antes do Deploy
+- [ ] PostgreSQL 18+ provisionado
+- [ ] `ENCRYPTION_KEY` gerado (`openssl rand -base64 32`) — **exatamente 44 chars**
+- [ ] `SENDGRID_API_KEY` configurado e testado
+- [ ] `EMAIL_FROM` domínio verificado no SendGrid
+- [ ] `OPENAI_API_KEY` configurado (se IA desejada)
+- [ ] DNS `A` apontando para VPS, portas 80/443 abertas
+- [ ] `.env` com permissões 600, não versionado
+- [ ] Backup strategy definida e testada
+
+### Validação Pós-Deploy
+- [ ] `curl --fail https://dominio.com/api/health` (liveness)
+- [ ] `curl --fail https://dominio.com/api/ready` (readiness — DB, migrations, worker, disco)
+- [ ] Cadastro/login funciona
+- [ ] MFA TOTP setup/verify funciona
+- [ ] WebAuthn passkey registro/login funciona
+- [ ] Recuperação de senha envia e-mail (SendGrid)
+- [ ] Verificação de e-mail envia e-mail (SendGrid)
+- [ ] IA responde (se `OPENAI_API_KEY` configurado) — gateway retorna 200, não 503
+- [ ] Kill switch admin funciona (`/api/ai/gateway/kill-switch`)
+- [ ] Worker processando tarefas (heartbeat < 5 min)
+- [ ] Rate limits funcionando (admin `/api/admin/rate-limits`)
+- [ ] Retenção/purge agendado (logs do worker)
+- [ ] Exportação ZIP funciona (LGPD Art. 20)
+- [ ] Exclusão conta funciona (LGPD Art. 18)
+
+### Rollback
+- [ ] Backup pré-deploy validado (restauração testada em banco separado)
+- [ ] Migrações apenas aditivas — sem downgrade destrutivo
+- [ ] `docker compose run --rm migrate` reversível apenas restaurando backup
