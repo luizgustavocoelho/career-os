@@ -16,10 +16,9 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
-
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
