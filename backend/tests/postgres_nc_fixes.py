@@ -1509,7 +1509,11 @@ def test_backup_restore_synthetic_data_postgresql(pg_client):
 
         with factory() as db:
             # Verify user exists - use the unique suffix from test setup
-            users = db.scalars(select(User).where(User.email.like(f"backup-restore-test-{unique_suffix}@example.com"))).all()
+            users = db.scalars(
+                select(User).where(
+                    User.email.like(f"backup-restore-test-{unique_suffix}@example.com")
+                )
+            ).all()
             print(f"DEBUG: All backup users in restored DB: {[(u.id, u.email) for u in users]}")
             assert len(users) == 1, f"Expected exactly 1 backup user, got {len(users)}"
             user = users[0]
