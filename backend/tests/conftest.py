@@ -47,13 +47,21 @@ def client(database):
 
 
 def account(client, email="candidate@example.com"):
-    # Clear rate limits to avoid 429 errors in tests
+    # Clear rate limits to avoid 429 errors in tests (only if table exists)
     from app.db import SessionLocal
     from app.models import RateLimit
+    from sqlalchemy import inspect
 
     with SessionLocal() as db:
-        db.execute(RateLimit.__table__.delete())
-        db.commit()
+        try:
+            # Check if table exists (migrations may not be applied in SQLite tests)
+            inspector = inspect(db.bind)
+            if "rate_limits" in inspector.get_table_names():
+                db.execute(RateLimit.__table__.delete())
+                db.commit()
+        except Exception:
+            # Table doesn't exist or other error - ignore
+            pass
 
     r = client.post(
         "/api/auth/register",
