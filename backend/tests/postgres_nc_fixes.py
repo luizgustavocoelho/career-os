@@ -502,11 +502,11 @@ def test_nc013_ai_quota_atomic_in_postgresql(pg_client, clean_user):
 
     try:
         with get_session_local() as db:
-            # Create quota for user
+            # Create quota for user - use plan="default" to match gateway default
             quota = AIQuota(
                 user_id=user_id,
                 kind="career_coach",
-                plan="daily",
+                plan="default",
                 limit_calls=2,
                 limit_tokens=10000,
                 used_calls=0,
