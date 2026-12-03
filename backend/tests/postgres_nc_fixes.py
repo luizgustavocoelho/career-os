@@ -94,7 +94,6 @@ from app.services.mfa import (  # noqa: E402
     create_totp_secret,
     decrypt_secret,
     encrypt_secret,
-    verify_and_consume_backup_code,
 )
 
 
