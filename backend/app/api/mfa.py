@@ -279,7 +279,9 @@ def webauthn_login_begin(
         raise HTTPException(400, "Desafio MFA inválido ou expirado. Tente fazer login novamente.")
 
     user = db.get(User, user_id)
-    debug_print(f"user: {user}, mfa_webauthn_enabled: {user.mfa_webauthn_enabled if user else None}")
+    debug_print(
+        f"user: {user}, mfa_webauthn_enabled: {user.mfa_webauthn_enabled if user else None}"
+    )
     if not user or not user.mfa_webauthn_enabled:
         raise HTTPException(400, "WebAuthn não configurado para este usuário.")
 
