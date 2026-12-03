@@ -166,8 +166,15 @@ def create_webauthn_authentication_options(db: Session, user: User) -> dict:
             # Decode base64url (add padding if needed)
             cred_id_b64 = c.credential_id + "=" * (-len(c.credential_id) % 4)
             cred_id_bytes = base64.urlsafe_b64decode(cred_id_b64)
+            # Get credential type - try enum first, fallback to string
+            try:
+                from webauthn.helpers.structs import PublicKeyCredentialType
+
+                cred_type = PublicKeyCredentialType.PUBLIC_KEY
+            except Exception:
+                cred_type = "public-key"
             allow_credentials.append(
-                PublicKeyCredentialDescriptor(id=cred_id_bytes, type="public-key")
+                PublicKeyCredentialDescriptor(id=cred_id_bytes, type=cred_type)
             )
         except Exception:
             # Skip invalid credential_ids
